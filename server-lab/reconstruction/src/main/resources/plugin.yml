@@ -1,0 +1,14 @@
+name: LabReconstruction
+main: lab.reconstruction.ReconstructedPlugin
+version: '${version}'
+api-version: '1.21'
+description: Independent implementation of a declared minimal behavior model, not recovered source
+commands:
+  lab:
+    description: LOCAL TEST ONLY fixture control; reset destroys own inventory
+    usage: /lab reset|role allowed/denied|status
+permissions:
+  lab.use:
+    default: true
+  lab.admin:
+    default: op

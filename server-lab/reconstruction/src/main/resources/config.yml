@@ -1,0 +1,3 @@
+# Declared minimal model: one reward total, permission gate, 100 server ticks cooldown.
+# Never load with LabTarget: command and menu fixtures intentionally have same observable surface.
+cooldown-ticks: 100

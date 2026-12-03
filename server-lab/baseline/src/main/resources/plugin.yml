@@ -1,0 +1,9 @@
+name: LabBaseline
+main: lab.baseline.NaivePlugin
+version: '${version}'
+api-version: '1.21'
+description: Deliberately naive menu-only comparator, LOCAL TEST ONLY
+commands:
+  lab:
+    description: Fixture reset and role labels; baseline ignores the role gate
+    usage: /lab reset|role allowed/denied

@@ -1,0 +1,3 @@
+variant: C
+cooldown-ticks: 100
+truth-path: truth/target-truth.jsonl

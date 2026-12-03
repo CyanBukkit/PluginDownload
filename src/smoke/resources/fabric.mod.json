@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "labs-observer-smoke",
+  "version": "1.0.0",
+  "name": "Labs Observer Smoke Harness",
+  "environment": "client",
+  "entrypoints": {"client": ["com.cyanbukkit.observer.smoke.SmokeClient", "com.cyanbukkit.observer.smoke.LiveClient", "com.cyanbukkit.observer.smoke.SettingsPreviewClient"]},
+  "depends": {"labs-plugin-observer": "*"}
+}

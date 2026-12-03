@@ -1,0 +1,2 @@
+# Deliberately naive baseline: same menu and rewards, no permission, cooldown, or single-claim model.
+local-test-only: true

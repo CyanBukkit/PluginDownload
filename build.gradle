@@ -1,0 +1,118 @@
+plugins {
+    id 'fabric-loom' version '1.14.10'
+    id 'maven-publish'
+}
+version = project.mod_version
+group = project.maven_group
+base { archivesName = project.archives_base_name }
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.terraformersmc.com/releases/' }
+    maven { url = 'https://maven.nucleoid.xyz/' }
+    maven {
+        url = 'https://maven.covers1624.net/'
+        content { includeModule 'net.covers1624', 'DevLogin' }
+    }
+}
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    modImplementation 'com.terraformersmc:modmenu:17.0.0'
+    modImplementation 'eu.pb4:placeholder-api:2.8.1+1.21.10'
+    // Development-only authentication wrapper; never include it in the mod JAR.
+    localRuntime 'net.covers1624:DevLogin:0.1.0.5'
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') { expand(version: project.version) }
+}
+test { useJUnitPlatform() }
+sourceSets {
+    smoke {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += output + compileClasspath + sourceSets.main.runtimeClasspath
+    }
+}
+loom {
+    mods {
+        'labs-plugin-observer' { sourceSet sourceSets.main }
+        'labs-observer-smoke' { sourceSet sourceSets.smoke }
+    }
+    runs {
+        clientLogin {
+            client()
+            source sourceSets.main
+            runDir 'run-login'
+            ideConfigGenerated true
+            mainClass.set('net.covers1624.devlogin.DevLogin')
+            programArgs '--launch_target', 'net.fabricmc.loader.impl.launch.knot.KnotClient'
+        }
+        smokeClient {
+            client()
+            source sourceSets.smoke
+            runDir 'run-smoke'
+            vmArg '-Dlabs.observer.smoke=true'
+        }
+        settingsPreview {
+            client()
+            source sourceSets.smoke
+            runDir 'run-preview'
+            vmArg '-Dlabs.observer.preview=true'
+        }
+        liveClient {
+            client()
+            source sourceSets.smoke
+            runDir 'run-live'
+            vmArg '-Dlabs.observer.live=true'
+            vmArg "-Dlabs.observer.port=${project.findProperty('labPort') ?: '25575'}"
+            vmArg "-Dlabs.observer.variants=${project.findProperty('labVariants') ?: 'A,B,C'}"
+            programArg '--username'
+            programArg 'ObserverLab'
+        }
+    }
+}
+tasks.register('analyzeTraces', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.cyanbukkit.observer.analysis.AnalysisCli'
+    if (project.hasProperty('trace')) args project.property('trace'), project.findProperty('analysisOut') ?: 'build/analysis'
+    if (project.hasProperty('trainTraces')) args project.property('trainTraces'), project.property('testTraces'), project.findProperty('analysisOut') ?: 'build/analysis'
+}
+tasks.register('verifyLive') {
+    dependsOn 'runLiveClient'
+    doLast {
+        def resultFile = file('run-live/live-result.json')
+        if (!resultFile.exists()) throw new GradleException('Live driver produced no result')
+        def result = new groovy.json.JsonSlurper().parse(resultFile)
+        if (!result.passed) throw new GradleException("Live test failed: ${result.cases}")
+        logger.lifecycle("Live client passed ${result.cases.size()} scenarios")
+    }
+}
+tasks.named('runLiveClient') {
+    doFirst { file('run-live/live-result.json').delete() }
+}
+tasks.register('verifySmoke') {
+    dependsOn 'runSmokeClient'
+    doLast {
+        def resultFile = file('run-smoke/smoke-result.json')
+        if (!resultFile.exists()) throw new GradleException('Smoke harness produced no result')
+        def result = new groovy.json.JsonSlurper().parse(resultFile)
+        if (!result.passed) throw new GradleException("Smoke failed: ${result.error}")
+        logger.lifecycle("Smoke passed: C2S=${result.c2s_packets}, S2C=${result.s2c_packets}, dropped=${result.dropped}")
+    }
+}
+tasks.named('runSmokeClient') {
+    doFirst { file('run-smoke/smoke-result.json').delete() }
+}

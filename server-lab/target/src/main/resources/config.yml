@@ -1,0 +1,4 @@
+# LOCAL TEST ONLY. reset clears the requesting player's entire inventory.
+variant: A
+cooldown-ticks: 100
+truth-path: truth/target-truth.jsonl

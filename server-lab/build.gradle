@@ -1,0 +1,36 @@
+plugins { id 'base' }
+allprojects { group = 'lab.research'; version = '1.0.0' }
+subprojects {
+    apply plugin: 'java'
+    repositories {
+        mavenCentral()
+        maven { url = 'https://hub.spigotmc.org/nexus/content/repositories/snapshots/' }
+    }
+    dependencies {
+        compileOnly 'org.spigotmc:spigot-api:1.21.11-R0.1-SNAPSHOT'
+        testImplementation platform('org.junit:junit-bom:5.11.4')
+        testImplementation 'org.junit.jupiter:junit-jupiter'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
+    java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+    tasks.withType(JavaCompile).configureEach { options.release = 21; options.encoding = 'UTF-8' }
+    tasks.withType(Test).configureEach { useJUnitPlatform() }
+    processResources {
+        inputs.property 'version', project.version
+        filesMatching('plugin.yml') { expand(version: project.version) }
+    }
+}
+project(':target') {
+    tasks.named('jar') { archiveBaseName = 'lab-target' }
+    ['A', 'B', 'C'].each { variant ->
+        tasks.register("jar${variant}", Jar) {
+            dependsOn classes
+            archiveBaseName = "lab-target-${variant}"
+            from(sourceSets.main.output) { exclude 'config.yml' }
+            from("src/main/variants/${variant}")
+        }
+        tasks.named('assemble') { dependsOn "jar${variant}" }
+    }
+}
+project(':reconstruction') { tasks.named('jar') { archiveBaseName = 'lab-reconstruction' } }
+project(':baseline') { tasks.named('jar') { archiveBaseName = 'lab-baseline' } }

@@ -1,0 +1,29 @@
+{
+  "schema": "lab.behavior.contract.v1",
+  "status": "declared_implementation_contract_not_live_verified",
+  "minecraft": "1.21.11",
+  "java": 21,
+  "spigot_compile_api": "1.21.11-R0.1-SNAPSHOT",
+  "safety": {"local_test_only": true, "server_bind": "127.0.0.1", "default_online_auth": true, "offline_mode_requires_explicit_own_loopback_flag": true, "eula_requires_explicit_user_acceptance": true},
+  "menu": {"trigger": "right_click_compass_main_hand", "title": "Lab Rewards", "size": 27, "reward_raw_slot": 13, "reward_item": "minecraft:diamond", "reward_count": 1, "supported_reward_click": "LEFT", "menu_slot_persists_after_reward": true},
+  "negatives": ["wrong item: no lab output", "offhand: no lab output", "non-left or other menu slot: cancelled, no reward", "inventory drag while lab menu open: cancelled"],
+  "permission": {"bukkit_node": "lab.use", "default": true, "effective": "fixture_role_allowed AND bukkit_permission", "denied_message": "LAB_DENIED", "priority": "before claimed and cooldown"},
+  "variants": {
+    "A": "direct handler, permission then claimed then cooldown; only one successful reward per explicit reset",
+    "B": "same-handler FIFO domain effect plus next-tick audit-only scheduler task; no deliberate 1-tick observable divergence; same domain as A",
+    "C": "permission then cooldown, repeated rewards allowed at exact cooldown boundary"
+  },
+  "cooldown": {"ticks": 100, "first_claim": "immediate", "boundary": "tick >= next_claim_tick", "already_claimed_priority_in_A_B": true, "identifiable_in_A_B": "not after first claim because once-claim gate dominates", "reconnect": "global server ticks continue; player state does not reset", "server_restart": "remaining ticks persisted, offline wall time does not count"},
+  "messages": ["LAB_REWARD", "LAB_DENIED", "LAB_ALREADY_CLAIMED", "LAB_COOLDOWN", "LAB_RESET", "LAB_ROLE allowed", "LAB_ROLE denied"],
+  "controls": {
+    "/lab reset": "self-only; close menu, clear entire player inventory incl rewards, supply compass slot0 and stone slot1, role allowed, claimed false, cooldown zero",
+    "/lab role allowed|denied": "self-only LOCAL TEST ONLY fixture permission override; does not change Bukkit lab.use permission",
+    "/lab variant A|B|C": "target only; lab.admin default OP or console; no implicit player reset",
+    "/lab status": "target/reconstruction self role, claimed, remaining cooldown; diagnosis only"
+  },
+  "persistence": "private plugin state saved on successful claim, reset, role, join/quit and disable; UUID keys remain private to server files and are never included in truth JSONL or client model inputs",
+  "truth": {"path": "server-root/truth/target-truth.jsonl", "schema": "lab.server.truth.v1", "fields": ["run", "seq", "tick", "monotonic_ns", "event", "actor", "detail"], "actor": "per-run randomly salted UUID SHA256 pseudonym", "events": ["handler_branch", "task_create", "task_complete", "state_change", "state_restore", "plugin_enable", "plugin_disable"], "never_client_model_input": true},
+  "reconstruction": "separate package and Gradle module, no target dependencies; independently implements declared once_permission minimal hypothesis; not recovered source",
+  "baseline": "separate lab.baseline jar; same compass/menu/reward surface, deliberately ignores permission, cooldown, and claimed state; repeat-left clicks always reward",
+  "verification_limits": ["Java domain tests are not a real Minecraft server test", "synthetic 20-session trial harness is not client observations", "a live authenticated or explicitly own-loopback offline server+client must verify packet inventory sync and reconnect behavior", "do not claim unrestricted A/B source identifiability from bounded observable equivalence"]
+}

@@ -1,0 +1,14 @@
+name: LabTarget
+main: lab.target.TargetPlugin
+version: '${version}'
+api-version: '1.21'
+description: LOCAL TEST ONLY instrumented target; never production
+commands:
+  lab:
+    description: LOCAL TEST ONLY fixture control; reset destroys own inventory
+    usage: /lab reset|role allowed/denied|variant A/B/C|status
+permissions:
+  lab.use:
+    default: true
+  lab.admin:
+    default: op

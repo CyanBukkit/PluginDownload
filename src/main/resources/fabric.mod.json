@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "labs-plugin-observer",
+  "version": "${version}",
+  "name": "Labs Plugin Observer",
+  "description": "Experimental authorized client observation, AI menu analysis and ordered independent plugin source generation. Does not recover server plugin files.",
+  "contact": {"sources": "https://github.com/CyanBukkit/PluginDownload"},
+  "authors": ["CyanBukkit"],
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.cyanbukkit.observer.ObserverClient"],
+    "modmenu": ["com.cyanbukkit.observer.ModMenuIntegration"]
+  },
+  "mixins": ["labs-observer.mixins.json"],
+  "depends": {"fabricloader": ">=0.20.1", "minecraft": "1.21.11", "java": ">=21", "fabric-api": "*", "modmenu": ">=17.0.0 <18"}
+}
