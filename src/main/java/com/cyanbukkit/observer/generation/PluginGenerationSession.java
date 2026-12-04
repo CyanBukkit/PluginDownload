@@ -22,6 +22,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -43,6 +44,7 @@ public final class PluginGenerationSession {
     public static final int MAX_TASKS = 48;
     public static final int MAX_FILES = 128;
     public static final int MAX_REPAIRS = 2;
+    public static final int MAX_PLANNING_CORRECTIONS = 2;
     public static final int MAX_CONCURRENCY = 8;
     public static final String SYSTEM_PROMPT = """
             You independently implement publicly observed Minecraft gameplay and menu workflows, not private source recovery.
@@ -70,6 +72,16 @@ public final class PluginGenerationSession {
             "unknowns":["Only genuinely unobserved rules"]}]}.
             Cover EVERY evidence step and ALL gameplay mechanisms and stages in the analysis/survey, including non-menu events.
             Preserve original evidence_id AND flow_id values in evidence_ids; never invent evidence.
+            allowed_evidence_ids is the exhaustive catalog of valid evidence_ids references for DESIGN.
+            Copy references exactly from that catalog. IDs mentioned only in analysis/survey, omitted menu steps
+            and guessed play-line numbers are NOT valid references. Describe those observations without inventing IDs.
+            Every catalog ID must appear in at least one requirement. Reuse across requirements is allowed.
+            For DESIGN or PLAN, validation_feedback means the previous output was rejected by host validation.
+            Fix the reported errors in previous_response and return the ENTIRE corrected object using the same schema.
+            If previous_response is absent due to its size, regenerate from the original evidence and feedback.
+            Preserve the complete gameplay scope and shared contracts; do not remove requirements to fix references.
+            invalid_evidence_ids must be replaced with relevant catalog IDs or removed if no valid reference exists;
+            missing_evidence_ids must be assigned to the requirements implementing those observations.
             No observed flow may be replaced by a TODO. gameplay_evidence contains non-menu observations across the recording.
             EVERY gameplay_evidence evidence_id must be cited and implemented, including late-game outcomes.
             Separate lifecycle stages and mechanics into independently verifiable requirements; do not merge a whole
@@ -268,11 +280,9 @@ public final class PluginGenerationSession {
                 analysis = mergeSurvey(analysis, survey);
             }
             synchronized (this) { checkCancelled(); status = "正在拆解完整玩法流程与框架接口…"; }
-            workflow = validateWorkflow(parseObject(ask(baseRequest("design", evidence)), MAX_TASK_BYTES), evidence);
+            workflow = requestPlanning("design", evidence, design -> validateWorkflow(design, evidence));
             synchronized (this) { checkCancelled(); status = "正在规划：整体框架 → 全部玩法 → 流程整合…"; }
-            JsonObject request = baseRequest("plan", evidence);
-            JsonObject plan = parseObject(ask(request), MAX_TASK_BYTES);
-            validatePlan(plan);
+            requestPlanning("plan", evidence, plan -> { validatePlan(plan); return plan; });
             checkCancelled();
             scaffold();
             saveProgress();
@@ -325,31 +335,55 @@ public final class PluginGenerationSession {
     }
 
     private JsonObject validateWorkflow(JsonObject design, JsonObject evidence) {
+        design = design.deepCopy();
         exact(design, "architecture", "requirements");
         bounded(string(design, "architecture"), 16 * 1024, "框架接口设计为空或过长");
         JsonArray requirements = array(design, "requirements");
         if (requirements.isEmpty() || requirements.size() > 128) throw fail("完整流程清单必须包含 1–128 项");
-        Set<String> observed = new HashSet<>();
-        collectEvidenceIds(evidence, observed);
-        if (gameplayEvidence != null) collectEvidenceIds(gameplayEvidence, observed);
+        Set<String> observed = observedEvidenceIds(evidence);
+        Set<String> parsedIds = new LinkedHashSet<>();
+        Set<String> invalidRefs = new LinkedHashSet<>();
         Set<String> covered = new HashSet<>();
         for (JsonElement element : requirements) {
             JsonObject row = object(element);
             exact(row, "id", "title", "evidence_ids", "acceptance", "unknowns");
             String id = string(row, "id");
-            if (!id.matches("[A-Za-z][A-Za-z0-9_-]{0,63}") || !requirementIds.add(id)) throw fail("流程 ID 无效或重复");
+            if (!id.matches("[A-Za-z][A-Za-z0-9_-]{0,63}") || !parsedIds.add(id)) throw fail("流程 ID 无效或重复");
             bounded(string(row, "title"), 256, "流程标题为空或过长");
             stringList(row, "acceptance", 1, 32, 2048);
             stringList(row, "unknowns", 0, 32, 2048);
-            Set<String> refs = new HashSet<>();
+            Set<String> refs = new LinkedHashSet<>();
             for (JsonElement ref : array(row, "evidence_ids")) {
                 String key = text(ref);
-                if (!observed.contains(key) || !refs.add(key)) throw fail("流程引用了不存在或重复的证据 ID");
-                covered.add(key);
+                refs.add(key);
+                if (observed.contains(key)) covered.add(key);
+                else invalidRefs.add(key);
             }
+            JsonArray normalized = new JsonArray();
+            refs.forEach(normalized::add);
+            row.add("evidence_ids", normalized);
         }
-        if (!covered.containsAll(observed)) throw fail("完整流程清单遗漏录制中的菜单或玩法步骤");
-        return design.deepCopy();
+        Set<String> missingRefs = new LinkedHashSet<>(observed);
+        missingRefs.removeAll(covered);
+        if (!invalidRefs.isEmpty() || !missingRefs.isEmpty()) {
+            JsonObject details = new JsonObject();
+            JsonArray invalid = new JsonArray(); invalidRefs.forEach(invalid::add);
+            JsonArray missing = new JsonArray(); missingRefs.forEach(missing::add);
+            details.add("invalid_evidence_ids", invalid);
+            details.add("missing_evidence_ids", missing);
+            throw new SafeFailure("流程证据引用校验失败（不存在的 ID：" + invalidRefs.size()
+                    + "，遗漏的 ID：" + missingRefs.size() + "）", details);
+        }
+        requirementIds.clear();
+        requirementIds.addAll(parsedIds);
+        return design;
+    }
+
+    private Set<String> observedEvidenceIds(JsonObject evidence) {
+        Set<String> observed = new LinkedHashSet<>();
+        collectEvidenceIds(evidence, observed);
+        if (gameplayEvidence != null) collectEvidenceIds(gameplayEvidence, observed);
+        return observed;
     }
 
     private static void collectEvidenceIds(JsonElement value, Set<String> ids) {
@@ -598,10 +632,47 @@ public final class PluginGenerationSession {
         request.addProperty("analysis", analysis);
         request.addProperty("max_concurrency", maxConcurrency);
         if (gameplayEvidence != null) request.add("gameplay_evidence", gameplayEvidence.deepCopy());
+        if (phase.equals("design")) {
+            JsonArray allowed = new JsonArray();
+            observedEvidenceIds(evidence).forEach(allowed::add);
+            request.add("allowed_evidence_ids", allowed);
+        }
         if (workflow != null) request.add("workflow", workflow.deepCopy());
         if (validatedPlan != null) request.add("plan", validatedPlan.deepCopy());
         if (recordingReference != null) request.add("recording_reference", recordingReference.deepCopy());
         return request;
+    }
+
+    /** Retry only rejected planning output; transport failures and cancellation propagate immediately. */
+    private JsonObject requestPlanning(String phase, JsonObject evidence, Function<JsonObject, JsonObject> validator)
+            throws ExecutionException, InterruptedException {
+        JsonObject request = baseRequest(phase, evidence);
+        String label = phase.equals("design") ? "流程设计" : "任务计划";
+        for (int round = 0; round <= MAX_PLANNING_CORRECTIONS; round++) {
+            String response = ask(request);
+            checkCancelled();
+            try {
+                return validator.apply(parseObject(response, MAX_TASK_BYTES));
+            } catch (SafeFailure error) {
+                if (round == MAX_PLANNING_CORRECTIONS)
+                    throw fail(label + "已达到两轮格式修正上限：" + error.getMessage());
+                JsonObject feedback = error.details == null ? new JsonObject() : error.details.deepCopy();
+                feedback.addProperty("error", error.getMessage());
+                feedback.addProperty("correction_attempt", round + 1);
+                request = baseRequest(phase, evidence);
+                request.add("validation_feedback", feedback);
+                // Keep a bounded rejected draft for correction, never include unbounded provider output.
+                if (response != null && bytes(response) <= MAX_TASK_BYTES)
+                    request.addProperty("previous_response", response);
+                if (bytes(request.toString()) > MAX_PROMPT_BYTES) request.remove("previous_response");
+                synchronized (this) {
+                    checkCancelled();
+                    status = label + "校验未通过，正在自动修正 " + (round + 1) + "/"
+                            + MAX_PLANNING_CORRECTIONS + "（AI 请求可能计费）…";
+                }
+            }
+        }
+        throw new IllegalStateException("Planning correction loop exhausted");
     }
 
     private String ask(JsonObject request) throws ExecutionException, InterruptedException {
@@ -1101,7 +1172,14 @@ public final class PluginGenerationSession {
     }
     private static int bytes(String value) { return value.getBytes(StandardCharsets.UTF_8).length; }
     private static SafeFailure fail(String message) { return new SafeFailure(message); }
-    private static final class SafeFailure extends RuntimeException { SafeFailure(String message) { super(message); } }
+    private static final class SafeFailure extends RuntimeException {
+        private final JsonObject details;
+        SafeFailure(String message) { this(message, null); }
+        SafeFailure(String message, JsonObject details) {
+            super(message);
+            this.details = details;
+        }
+    }
     private static final class Task {
         final String id;
         final String title;
