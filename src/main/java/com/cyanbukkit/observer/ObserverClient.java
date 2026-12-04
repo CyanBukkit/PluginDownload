@@ -4,10 +4,8 @@ import com.cyanbukkit.observer.recording.StateDiffer;
 import com.cyanbukkit.observer.recording.TraceRecorder;
 import com.cyanbukkit.observer.recording.ServerProjection;
 import com.cyanbukkit.observer.recording.ObservationFeed;
-import com.cyanbukkit.observer.ui.ObservationScreen;
-import com.cyanbukkit.observer.ui.AiConversationScreen;
 import com.cyanbukkit.observer.config.ConfigManager;
-import com.cyanbukkit.observer.ui.ObserverSettingsScreen;
+import com.cyanbukkit.observer.ui.ObserverHubScreen;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -52,8 +50,8 @@ public final class ObserverClient implements ClientModInitializer {
     private static volatile String analysisStatus = "尚未分析";
     private static volatile int aiSummaryBytes;
     private static volatile Path latestReport;
-    private record GenerationInput(Path trace, Path report, String evidence, String analysis) { }
-    private static volatile GenerationInput generationInput;
+    private record GenerationSelection(Path trace, Path report) { }
+    private static volatile GenerationSelection generationSelection;
     private static volatile com.cyanbukkit.observer.generation.PluginGenerationSession generationSession;
     private static volatile String generationTaskSource = "";
     private static final AtomicLong ACTIONS = new AtomicLong();
@@ -102,7 +100,7 @@ public final class ObserverClient implements ClientModInitializer {
                 }))
                 .then(literal("settings").executes(ctx -> {
                     MinecraftClient client = MinecraftClient.getInstance();
-                    client.execute(() -> client.setScreen(new ObserverSettingsScreen(client.currentScreen)));
+                    client.execute(() -> client.setScreen(new ObserverHubScreen(client.currentScreen, 5)));
                     return 1;
                 }))
                 .then(literal("analyze").executes(ctx -> { analyzeLatest(false); return 1; })
@@ -151,7 +149,7 @@ public final class ObserverClient implements ClientModInitializer {
             int observerWidth = (originalWidth - gap) / 2;
             exit.setWidth(originalWidth - gap - observerWidth);
             buttons.add(ButtonWidget.builder(Text.literal("观测"), ignored ->
-                            client.setScreen(ObserverSettingsScreen.createObservationPage(screen)))
+                            client.setScreen(new ObserverHubScreen(screen)))
                     .dimensions(exit.getX() + exit.getWidth() + gap, exit.getY(), observerWidth, exit.getHeight())
                     .build());
         });
@@ -164,9 +162,9 @@ public final class ObserverClient implements ClientModInitializer {
         CLIENT_SLOTS.clear(); PLAYER_SLOTS.clear(); clientCursor = net.minecraft.item.ItemStack.EMPTY;
         clientMenuSync = Integer.MIN_VALUE; clientMenuHandler = null; capturedScreen = null;
         recordedConnection = connection;
-        recorder = new TraceRecorder(FabricLoader.getInstance().getGameDir().resolve("observations"), 8192);
+        recorder = new TraceRecorder(observationsDir(), 8192);
         lastTrace = recorder.path();
-        generationInput = null;
+        generationSelection = null;
         recorder.record("environment", Map.of("protocol", 774, "loader", FabricLoader.getInstance().getModContainer("fabricloader").orElseThrow().getMetadata().getVersion().getFriendlyString(),
                 "mod", FabricLoader.getInstance().getModContainer("labs-plugin-observer").orElseThrow().getMetadata().getVersion().getFriendlyString(),
                 "java", System.getProperty("java.version")));
@@ -271,20 +269,50 @@ public final class ObserverClient implements ClientModInitializer {
     }
 
     public static Path lastTrace() { return lastTrace; }
+    /** Directory holding every completed JSONL trace; created lazily by the recorder. */
+    public static Path observationsDir() {
+        return FabricLoader.getInstance().getGameDir().resolve("observations");
+    }
+    /** Trace currently being written, or null when not recording. */
+    public static Path activeTrace() {
+        TraceRecorder r = recorder;
+        return r == null ? null : r.path();
+    }
     public static boolean isRecording() { return recorder != null; }
     public static ObservationFeed feed() { return FEED; }
     public static String analysisStatus() { return analysisStatus; }
     public static int aiSummaryBytes() { return aiSummaryBytes; }
     public static Path latestReport() { return latestReport; }
     public static boolean isAnalyzing() { return ANALYZING.get(); }
+    public static Path generationTrace() {
+        var selection = generationSelection;
+        return selection == null ? null : selection.trace();
+    }
+    public static Path generationReport() {
+        var selection = generationSelection;
+        return selection == null ? null : selection.report();
+    }
+    /** Selection changes never alter running tasks or lastTrace/live recording identity. */
+    public static synchronized void selectGenerationTrace(Path trace) {
+        generationSelection = trace == null ? null : new GenerationSelection(trace.toAbsolutePath().normalize(), null);
+    }
+    public static synchronized boolean selectGenerationReport(Path report) {
+        var selection = generationSelection;
+        if (selection == null || report == null) return false;
+        Path normalized = report.toAbsolutePath().normalize();
+        if (!normalized.getParent().equals(com.cyanbukkit.observer.generation.GenerationSource
+                .reportDirectory(selection.trace()).toAbsolutePath().normalize())) return false;
+        generationSelection = new GenerationSelection(selection.trace(), normalized);
+        return true;
+    }
     public static boolean canGeneratePlugin() {
-        GenerationInput input = generationInput;
-        return input != null && input.trace().equals(lastTrace) && !isRecording() && !ANALYZING.get();
+        var input = generationSelection;
+        return input != null && input.report() != null && !isRecording() && !ANALYZING.get();
     }
     public static String generationSource() {
-        GenerationInput input = generationInput;
-        return input == null ? "先停止录制，再完成一次 AI 菜单流程分析。"
-                : input.trace().getFileName() + " · AI报告 " + input.report().getFileName();
+        var input = generationSelection;
+        return input == null ? "请选择一个录制文件及其对应的 AI 分析报告。"
+                : input.trace().getFileName() + " · AI报告 " + (input.report() == null ? "未选择" : input.report().getFileName());
     }
     public static String generationTaskSource() { return generationTaskSource; }
     public static com.cyanbukkit.observer.generation.PluginGenerationSession.Snapshot generationSnapshot() {
@@ -293,29 +321,33 @@ public final class ObserverClient implements ClientModInitializer {
     }
     public static synchronized String startPluginGeneration() {
         if (generationSession != null && generationSession.snapshot().running()) return "已有插件生成任务进行中。";
-        if (!canGeneratePlugin()) return "请先停止录制并完成当前录制文件的 AI 分析。";
+        if (!canGeneratePlugin()) return "请先停止录制，选择单个 JSONL 及其对应的 AI 分析报告。";
         var config = ConfigManager.get();
         if (!config.enabled || !config.consent) return "请先启用 AI、同意发送脱敏证据并保存。";
-        GenerationInput input = generationInput;
-        if (com.google.gson.JsonParser.parseString(input.evidence()).getAsJsonObject()
-                .get("menu_text_authorized").getAsBoolean() && !config.includeMenuTextForAi)
-            return "当前分析包含菜单文字；授权已撤回，请重新分析或恢复授权。";
+        GenerationSelection input = generationSelection;
         try {
             config.validate();
             com.cyanbukkit.observer.config.ApiEndpoint.normalize(config.baseUrl, config.allowLocalhostHttp, config.allowHttp);
             config.resolvedApiKey();
             generationSession = new com.cyanbukkit.observer.generation.PluginGenerationSession(
                     FabricLoader.getInstance().getGameDir().resolve("observations").resolve("generated-plugins"),
-                    input.evidence(), input.analysis(), payload -> {
+                    () -> com.cyanbukkit.observer.generation.GenerationSource.load(
+                            observationsDir(), input.trace(), input.report(), config.includeMenuTextForAi), payload -> {
                         var current = ConfigManager.get();
                         // Recheck consent before every charged task, but keep the chosen provider/config stable.
                         if (!current.enabled || !current.consent || (config.includeMenuTextForAi && !current.includeMenuTextForAi))
                             return CompletableFuture.failedFuture(new com.cyanbukkit.observer.ai.AiException("AI 授权已撤回；生成已停止。"));
                         return com.cyanbukkit.observer.ai.OpenAiChatClient.generatePlugin(config, payload);
+                    }, () -> {
+                        var current = ConfigManager.get();
+                        if (!current.enabled || !current.consent || (config.includeMenuTextForAi && !current.includeMenuTextForAi))
+                            return CompletableFuture.failedFuture(new com.cyanbukkit.observer.ai.AiException("AI 授权已撤回；生成已停止。"));
+                        return com.cyanbukkit.observer.ai.OpenAiChatClient.exploreTrace(
+                                config, input.trace(), config.includeMenuTextForAi);
                     });
             generationTaskSource = input.trace().getFileName() + " · " + input.report().getFileName();
             generationSession.start();
-            return "正在规划任务；随后逐项生成源码（多次请求，可能计费）。";
+            return "先勘察并拆解完整流程，再依次生成框架、全部玩法与整合代码，最后逐项静态核对并限次修补（多次请求，可能计费）。";
         } catch (IllegalArgumentException | com.cyanbukkit.observer.ai.AiException e) { return e.getMessage(); }
         catch (RuntimeException e) { return "无法准备生成任务；未运行生成代码。"; }
     }
@@ -325,11 +357,11 @@ public final class ObserverClient implements ClientModInitializer {
     }
     public static void openObservations() {
         MinecraftClient client = MinecraftClient.getInstance();
-        client.execute(() -> client.setScreen(new ObservationScreen(client.currentScreen)));
+        client.execute(() -> client.setScreen(new ObserverHubScreen(client.currentScreen, 1)));
     }
     public static void openAiConversation() {
         MinecraftClient client = MinecraftClient.getInstance();
-        client.execute(() -> client.setScreen(new AiConversationScreen(client.currentScreen)));
+        client.execute(() -> client.setScreen(new ObserverHubScreen(client.currentScreen, 2)));
     }
     private static void showHelp() {
         feedback("/observe start | stop | status | view（实时包/菜单） | chat（AI对话） | settings");
@@ -337,20 +369,25 @@ public final class ObserverClient implements ClientModInitializer {
         feedback("菜单/槽位自动识别，无需 mark；role 仅标注权限，不改变服务器权限。");
     }
 
-    public static void analyzeLatest(boolean withAi) {
+    public static void analyzeLatest(boolean withAi) { analyzeTrace(withAi, null); }
+
+    /** Analyze one finished trace. explicit == null falls back to the newest trace on disk. */
+    public static void analyzeTrace(boolean withAi, Path explicit) {
         if (recorder != null) { feedback("先 /observe stop，分析只读取已结束的完整会话。"); return; }
-        Path trace = lastTrace;
+        Path trace = explicit;
+        if (trace == null) trace = lastTrace;
         if (trace == null) {
-            try (var paths = java.nio.file.Files.list(FabricLoader.getInstance().getGameDir().resolve("observations"))) {
+            try (var paths = java.nio.file.Files.list(observationsDir())) {
                 trace = paths.filter(p -> p.getFileName().toString().endsWith(".jsonl"))
                         .max(java.util.Comparator.comparing(p -> p.getFileName().toString())).orElse(null);
             } catch (IOException ignored) { }
         }
         if (trace == null) { feedback("没有已完成的轨迹。"); return; }
+        if (!java.nio.file.Files.isRegularFile(trace)) { feedback("所选录制文件不存在。"); return; }
         if (!ANALYZING.compareAndSet(false, true)) { feedback("已有分析进行中。"); return; }
         Path input = trace;
         lastTrace = input;
-        generationInput = null;
+        generationSelection = null;
         com.cyanbukkit.observer.config.ObserverConfig aiConfig = ConfigManager.get();
         analysisStatus = "正在流式扫描轨迹；大文件可能需要片刻…";
         aiSummaryBytes = 0;
@@ -373,9 +410,11 @@ public final class ObserverClient implements ClientModInitializer {
             return com.cyanbukkit.observer.ai.OpenAiChatClient.analyze(aiConfig, result.evidenceForAi)
                     .thenApply(ai -> {
                         try {
-                            Path saved = ai.save(result.reportFile.getParent());
-                            if (input.equals(lastTrace) && !isRecording())
-                                generationInput = new GenerationInput(input, saved, result.evidenceForAi, ai.text());
+                            Path saved = ai.save(result.reportFile.getParent(), input, result.rawSha256, result.evidenceForAi);
+                            synchronized (ObserverClient.class) {
+                                if (input.equals(lastTrace) && !isRecording() && generationSelection == null)
+                                    generationSelection = new GenerationSelection(input.toAbsolutePath().normalize(), saved.toAbsolutePath().normalize());
+                            }
                             return saved;
                         }
                         catch (IOException e) { throw new java.util.concurrent.CompletionException(e); }

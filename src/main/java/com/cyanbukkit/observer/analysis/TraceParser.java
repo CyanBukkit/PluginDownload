@@ -18,17 +18,28 @@ public final class TraceParser {
     public static final long MAX_BYTES = 32L * 1024 * 1024;
     private static final Set<String> REGISTRY_IDS = Set.of(("air stone granite diorite andesite deepslate dirt grass_block sand gravel cobblestone bedrock water lava oak_log oak_planks spruce_log spruce_planks birch_log birch_planks chest trapped_chest barrel furnace blast_furnace smoker crafting_table anvil hopper beacon brewing_stand enchanting_table dispenser dropper diamond diamond_block diamond_ore emerald emerald_block emerald_ore coal coal_block iron_ingot iron_block iron_ore gold_ingot gold_block gold_ore netherite_ingot netherite_block redstone lapis_lazuli copper_ingot copper_block quartz stick torch compass recovery_compass clock paper book written_book writable_book map filled_map apple golden_apple enchanted_golden_apple bread cooked_beef cooked_porkchop cooked_chicken carrot potato baked_potato potion splash_potion lingering_potion honey_bottle glass_bottle bucket water_bucket lava_bucket milk_bucket snowball egg ender_pearl experience_bottle bow crossbow arrow spectral_arrow trident shield diamond_sword iron_sword netherite_sword wooden_sword stone_sword diamond_pickaxe iron_pickaxe netherite_pickaxe wooden_pickaxe stone_pickaxe diamond_axe iron_axe netherite_axe fishing_rod shears flint_and_steel fire_charge diamond_helmet diamond_chestplate diamond_leggings diamond_boots iron_helmet iron_chestplate iron_leggings iron_boots leather_helmet leather_chestplate leather_leggings leather_boots elytra nether_star barrier light white_wool red_wool blue_wool white_stained_glass red_stained_glass black_stained_glass gray_stained_glass_pane lime_stained_glass_pane red_stained_glass_pane spawn_egg zombie_spawn_egg skeleton_spawn_egg villager_spawn_egg player item experience_orb zombie skeleton creeper spider enderman pig cow sheep chicken villager armor_stand minecart boat oak_boat chest_minecart tnt firework_rocket item_frame glow_item_frame display item_display block_display text_display fishing_bobber").split(" "));
     private static final Set<String> ACTIONS = Set.of("use_item", "use_block", "swing", "click_slot", "attack_entity", "interact_entity", "break_block", "drop_item", "swap_hands", "move", "jump", "sneak", "sprint", "close_screen", "select_slot", "wait", "close_menu", "reconnect", "reset", "probe", "use_entity", "attack_block", "unknown");
-    private static final Set<String> NUMBERS = Set.of("sync_id", "revision", "sequence", "slot", "button", "health", "food", "count", "client_tick", "selected_slot", "extraction_errors", "item_nbt_errors", "dropped", "wait_ms", "entity_id", "score_value", "cooldown_ticks", "menu_sync", "x", "y", "z");
-    private static final Set<String> STATES = Set.of("sync_id", "screen_open", "slots", "cursor", "main_hand", "off_hand", "health", "food", "selected_slot", "screen_type", "menu_sync", "menu_type", "menu_open", "score_value", "cooldown_ticks", "entities_visibility_lost", "chunk_visibility_lost");
-    private static final Set<String> PACKETS = Set.of("player_interact_item", "player_interact_block", "swing", "hand_swing", "click_slot", "open_screen", "screen_handler_slot_update", "inventory", "health_update", "update_health", "player_action", "player_interact_entity", "close_handled_screen", "close_screen", "update_selected_slot", "player_position", "player_position_and_look", "player_look", "player_on_ground", "player_move", "block_update", "chunk_delta_update", "play_sound", "sound", "entity_status", "game_state_change", "cooldown", "set_cursor_item", "set_player_inventory", "screen_handler_property_update", "use_item", "use_item_on", "container_click", "container_set_slot", "container_set_content", "set_health", "container_close", "set_cooldown", "add_entity", "remove_entities", "forget_level_chunk", "set_score", "system_chat", "block_changed_ack");
+    private static final Set<String> NUMBERS = Set.of("sync_id", "revision", "sequence", "slot", "button", "health", "food", "saturation", "count", "client_tick", "selected_slot", "extraction_errors", "item_nbt_errors", "dropped", "wait_ms", "entity_id", "score_value", "cooldown_ticks", "menu_sync", "x", "y", "z", "player_count", "experience_level", "experience_progress", "experience_total", "equipment_count");
+    private static final Set<String> STATES = Set.of("sync_id", "screen_open", "slots", "cursor", "main_hand", "off_hand", "health", "food", "saturation", "selected_slot", "screen_type", "menu_sync", "menu_type", "menu_open", "score_value", "cooldown_ticks", "entities_visibility_lost", "chunk_visibility_lost", "scoreboard_objective_mode", "scoreboard_score_reset", "experience_level", "experience_progress", "experience_total");
+    private static final Set<String> PACKETS = Set.of("player_interact_item", "player_interact_block", "swing", "hand_swing", "click_slot", "open_screen", "screen_handler_slot_update", "inventory", "health_update", "update_health", "player_action", "player_interact_entity", "close_handled_screen", "close_screen", "update_selected_slot", "player_position", "player_position_and_look", "player_look", "player_on_ground", "player_move", "block_update", "chunk_delta_update", "play_sound", "sound", "entity_status", "game_state_change", "cooldown", "set_cursor_item", "set_player_inventory", "screen_handler_property_update", "use_item", "use_item_on", "container_click", "container_set_slot", "container_set_content", "set_health", "container_close", "set_cooldown", "add_entity", "remove_entities", "forget_level_chunk", "set_score", "system_chat", "block_changed_ack", "set_objective", "set_display_objective", "reset_score", "set_player_team", "boss_event", "set_action_bar_text", "set_title_text", "set_subtitle_text", "set_titles_animation", "clear_titles", "player_chat", "disguised_chat", "level_particles", "set_experience", "tab_list");
     private static final Set<String> SCREENS = Set.of("generic_9x1", "generic_9x2", "generic_9x3", "generic_9x4", "generic_9x5", "generic_9x6", "generic_3x3", "crafting", "furnace", "blast_furnace", "smoker", "anvil", "hopper", "merchant", "beacon", "brewing_stand", "enchantment", "cartography_table", "stonecutter", "loom", "grindstone", "smithing");
+    private static final Set<String> DISPLAY_SLOTS = Set.of("list", "sidebar", "below_name",
+            "sidebar.team.black", "sidebar.team.dark_blue", "sidebar.team.dark_green", "sidebar.team.dark_aqua",
+            "sidebar.team.dark_red", "sidebar.team.dark_purple", "sidebar.team.gold", "sidebar.team.gray",
+            "sidebar.team.dark_gray", "sidebar.team.blue", "sidebar.team.green", "sidebar.team.aqua",
+            "sidebar.team.red", "sidebar.team.light_purple", "sidebar.team.yellow", "sidebar.team.white");
+    private static final Set<String> TEAM_OPERATIONS = Set.of("add", "remove", "change", "none");
+    private static final Set<String> EQUIPMENT_SLOTS = Set.of("mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle");
+    private static final Set<String> BOSSBAR_ACTIONS = Set.of("add", "remove", "update_progress", "update_name", "update_style", "update_properties");
+    private static final Set<String> BOSSBAR_COLORS = Set.of("pink", "blue", "red", "green", "yellow", "purple", "white");
+    private static final Set<String> BOSSBAR_STYLES = Set.of("progress", "notched_6", "notched_10", "notched_12", "notched_20");
+    private static final Set<String> PARTICLES = Set.of(("ambient_entity_effect angry_villager ash block block_marker bubble bubble_column_up bubble_pop campfire_cosy_smoke campfire_signal_smoke cherry_leaves cloud composter crimson_spore crit current_down damage_indicator dragon_breath dripping_dripstone_lava dripping_dripstone_water dripping_honey dripping_lava dripping_obsidian_tear dripping_water dust dust_color_transition dust_pillar effect egg_crack elder_guardian electric_spark enchant enchanted_hit end_rod entity_effect explosion explosion_emitter falling_dripstone_lava falling_dripstone_water falling_dust falling_honey falling_lava falling_nectar falling_obsidian_tear falling_spore_blossom falling_water firework fishing flame flash glow glow_squid_ink happy_villager heart instant_effect item item_cobweb item_slime item_snowball large_smoke lava mycelium nautilus note ominous_spawning pale_oak_leaves poof portal rain reverse_portal sculk_charge sculk_soul smoke sneeze snowflake sonic_boom soul soul_fire_flame spore_blossom_air spit splash squid_ink sweep_attack totem_of_undying trial_omen trial_spawner_detection underwater vault_connection vibration warped_spore wax_off wax_on white_ash white_smoke witch").split(" "));
 
     public static final long MAX_SCAN_BYTES = 1024L * 1024 * 1024;
     public static final int MAX_SCAN_ROWS = 5_000_000, MAX_LINE_CHARS = 2 * 1024 * 1024;
     private static final int RESEARCH_ROWS = 4096, RESEARCH_FIELD_BYTES = 2 * 1024 * 1024, RESEARCH_ACTIONS = 128;
     private static final Set<String> KINDS = Set.of("session_start", "session_end", "environment", "packet", "semantic_action", "visible_state_diff", "server_projection_diff", "manual_marker", "recorder_stats", "menu_snapshot", "menu_update", "client_menu_diff", "client_menu_metadata", "client_inventory_diff");
     // Type labels only, not decoded payload recognition or permission to predict these packets.
-    private static final Set<String> TYPE_LABELS = Set.of(("client_tick_end boss_event ping pong level_particles move_entity_pos move_entity_pos_rot move_entity_rot teleport_entity entity_position_sync set_entity_data set_entity_motion rotate_head animate damage_event update_attributes set_equipment bundle delimiter keep_alive chunk_batch_start chunk_batch_finished chunk_batch_received level_chunk_with_light light_update level_event block_event section_blocks_update ticking_step ticking_state time update_time set_time set_default_spawn_position set_chunk_cache_center set_chunk_cache_radius set_simulation_distance set_border_center set_border_size set_border_lerp_size set_border_warning_delay set_border_warning_distance initialize_border player_info_update player_info_remove player_chat disguised_chat delete_chat tab_list set_display_objective set_objective reset_score set_player_team command_suggestions commands custom_payload resource_pack_push resource_pack_pop update_recipes recipe_book_add recipe_book_remove recipe_book_settings advancements select_advancements update_advancements update_tags login respawn change_difficulty player_abilities player_loaded client_information player_input player_command move_player_pos move_player_pos_rot move_player_rot move_player_status accept_teleportation container_ack container_set_data set_experience set_camera set_passengers sound_entity stop_sound hurt_animation explosion pickup_item take_item_entity add_experience_orb disconnect enabled_features server_data store_cookie cookie_request transfer projectile_power debug_sample test_instance_block_status waypoint").split(" "));
+    private static final Set<String> TYPE_LABELS = Set.of(("client_tick_end ping pong move_entity_pos move_entity_pos_rot move_entity_rot teleport_entity entity_position_sync set_entity_data set_entity_motion rotate_head animate damage_event update_attributes set_equipment bundle delimiter keep_alive chunk_batch_start chunk_batch_finished chunk_batch_received level_chunk_with_light light_update level_event block_event section_blocks_update ticking_step ticking_state time update_time set_time set_default_spawn_position set_chunk_cache_center set_chunk_cache_radius set_simulation_distance set_border_center set_border_size set_border_lerp_size set_border_warning_delay set_border_warning_distance initialize_border player_info_update player_info_remove delete_chat command_suggestions commands custom_payload resource_pack_push resource_pack_pop update_recipes recipe_book_add recipe_book_remove recipe_book_settings advancements select_advancements update_advancements update_tags login respawn change_difficulty player_abilities player_loaded client_information player_input player_command move_player_pos move_player_pos_rot move_player_rot move_player_status accept_teleportation container_ack container_set_data set_camera set_passengers sound_entity stop_sound hurt_animation explosion pickup_item take_item_entity add_experience_orb disconnect enabled_features server_data store_cookie cookie_request transfer projectile_power debug_sample test_instance_block_status waypoint").split(" "));
     private static final Set<String> NOISE_TYPES = Set.of(("client_tick_end ping pong keep_alive move_entity_pos move_entity_pos_rot move_entity_rot teleport_entity entity_position_sync set_entity_data set_entity_motion rotate_head animate level_particles sound sound_entity play_sound player_position player_position_and_look player_look player_on_ground player_move move_player_pos move_player_pos_rot move_player_rot move_player_status player_input time update_time set_time level_chunk_with_light light_update chunk_batch_start chunk_batch_finished chunk_batch_received").split(" "));
 
     /** Research parsing is deliberately small; use scan/analyze for arbitrarily long bounded overviews. */
@@ -204,6 +215,38 @@ public final class TraceParser {
             if (raw.has("action")) out.addProperty("action", safeAction(string(raw, "action", "unknown")));
             copyStack(raw, out, "stack"); copyStack(raw, out, "cursor"); copyStacks(raw, out, "stacks");
             for (String key : List.of("message_received", "text_omitted", "identity_omitted")) if (isBoolean(raw.get(key))) out.add(key, raw.get(key));
+            for (String key : List.of("has_display_override", "has_number_format", "score_reset", "objective_cleared")) if (isBoolean(raw.get(key))) out.add(key, raw.get(key));
+            for (String key : List.of("overlay", "actionbar_received", "title_received", "subtitle_received", "title_cleared",
+                    "reset_times", "chat_received", "profileless", "has_unsigned_content", "has_signature",
+                    "particle_received", "force_spawn", "important", "darken_sky", "dragon_music", "thicken_fog", "tab_list_received")) if (isBoolean(raw.get(key))) out.add(key, raw.get(key));
+            if (raw.has("equipment_slots")) {
+                JsonArray slots = new JsonArray();
+                JsonElement list = raw.get("equipment_slots");
+                if (list.isJsonArray()) for (JsonElement entry : list.getAsJsonArray()) {
+                    if (entry.isJsonPrimitive() && EQUIPMENT_SLOTS.contains(entry.getAsString())) slots.add(entry.getAsString());
+                }
+                out.add("equipment_slots", slots);
+            }
+            copyNumber(raw, out, "player_count");
+            for (String key : List.of("progress", "fade_in", "stay", "fade_out", "particle_speed", "particle_count")) copyNumber(raw, out, key);
+            String bossbarAction = string(raw, "bossbar_action", "");
+            if (BOSSBAR_ACTIONS.contains(bossbarAction)) out.addProperty("bossbar_action", bossbarAction);
+            String bossbarColor = string(raw, "color", "");
+            if (BOSSBAR_COLORS.contains(bossbarColor)) out.addProperty("color", bossbarColor);
+            String bossbarStyle = string(raw, "style", "");
+            if (BOSSBAR_STYLES.contains(bossbarStyle)) out.addProperty("style", bossbarStyle);
+            String particle = string(raw, "particle_type", "").replace("minecraft:", "");
+            if (PARTICLES.contains(particle)) out.addProperty("particle_type", "minecraft:" + particle);
+            for (String key : List.of("particle_pos", "particle_offset")) if (raw.has(key)) out.add(key, safePosition(raw.get(key)));
+            String objectiveMode = string(raw, "objective_mode", "");
+            if (Set.of("create", "remove", "update", "unknown").contains(objectiveMode)) out.addProperty("objective_mode", objectiveMode);
+            String displaySlot = string(raw, "display_slot", "");
+            if (DISPLAY_SLOTS.contains(displaySlot)) out.addProperty("display_slot", displaySlot);
+            String renderType = string(raw, "render_type", "");
+            if (Set.of("integer", "hearts").contains(renderType)) out.addProperty("render_type", renderType);
+            String teamOp = string(raw, "team_operation", ""), playerOp = string(raw, "player_list_operation", "");
+            if (TEAM_OPERATIONS.contains(teamOp)) out.addProperty("team_operation", teamOp);
+            if (TEAM_OPERATIONS.contains(playerOp)) out.addProperty("player_list_operation", playerOp);
             for (String key : List.of("block", "entity_type", "cooldown_group")) if (raw.has(key)) out.add(key, safeRegistry(raw.get(key)));
             for (String key : List.of("block_pos", "chunk_unloaded")) if (raw.has(key)) out.add(key, safePosition(raw.get(key)));
             if (raw.has("removed_from_client_view")) out.add("removed_from_client_view", safeIds(raw.get("removed_from_client_view")));
@@ -276,11 +319,28 @@ public final class TraceParser {
             String screen = value.getAsString().replace("minecraft:", "");
             return SCREENS.contains(screen) ? new JsonPrimitive("minecraft:" + screen) : JsonNull.INSTANCE;
         }
+        if (key.startsWith("scoreboard_display:")) {
+            String status = value.isJsonPrimitive() ? value.getAsString() : "";
+            return Set.of("shown", "cleared").contains(status) ? new JsonPrimitive(status) : JsonNull.INSTANCE;
+        }
+        if ("scoreboard_objective_mode".equals(key) && value.isJsonPrimitive()) {
+            String mode = value.getAsString();
+            return Set.of("create", "remove", "update", "unknown").contains(mode) ? new JsonPrimitive(mode) : JsonNull.INSTANCE;
+        }
+        if ("scoreboard_score_reset".equals(key)) return isBoolean(value) ? value : JsonNull.INSTANCE;
+        if (key.startsWith("entity_equipment:") && value != null && value.isJsonArray()) {
+            JsonArray slots = new JsonArray();
+            for (JsonElement entry : value.getAsJsonArray())
+                if (entry.isJsonPrimitive() && EQUIPMENT_SLOTS.contains(entry.getAsString())) slots.add(entry.getAsString());
+            return slots;
+        }
         return JsonNull.INSTANCE;
     }
     private static boolean stateKey(String key) {
         return STATES.contains(key) || key.matches("inventory:-?[0-9]{1,6}") || key.matches("slot:-?[0-9]{1,6}:-?[0-9]{1,6}")
-                || key.matches("visible_entity:[0-9]{1,10}") || key.matches("block:\\{x=-?[0-9]{1,9}, y=-?[0-9]{1,4}, z=-?[0-9]{1,9}\\}");
+                || key.matches("visible_entity:[0-9]{1,10}") || key.matches("entity_equipment:[0-9]{1,10}")
+                || key.matches("block:\\{x=-?[0-9]{1,9}, y=-?[0-9]{1,4}, z=-?[0-9]{1,9}\\}")
+                || key.matches("scoreboard_display:(list|sidebar|below_name|sidebar\\.team\\.[a-z_]{1,16})");
     }
     private static JsonElement safeRegistry(JsonElement value) {
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) return JsonNull.INSTANCE;

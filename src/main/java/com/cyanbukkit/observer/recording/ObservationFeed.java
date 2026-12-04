@@ -219,7 +219,9 @@ public final class ObservationFeed {
     private static String summary(String kind, String direction, String id, Map<String, Object> details) {
         StringBuilder text = new StringBuilder(kind).append(' ').append(direction);
         if (!id.isEmpty()) text.append(' ').append(id);
-        for (String key : new String[]{"action", "title", "sync_id", "revision", "slot", "status", "health", "food"}) {
+        for (String key : new String[]{"action", "title", "sync_id", "revision", "slot", "status", "health", "food",
+                "score_value", "objective", "score_holder", "display_slot", "objective_mode", "team_operation", "score_reset",
+                "bossbar_action", "progress", "overlay", "particle_count"}) {
             Object value = details.get(key);
             if (value instanceof String || value instanceof Number || value instanceof Boolean)
                 text.append(' ').append(key).append('=').append(bounded(String.valueOf(value), 100));

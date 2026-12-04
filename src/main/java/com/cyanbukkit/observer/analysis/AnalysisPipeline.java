@@ -16,8 +16,13 @@ public final class AnalysisPipeline {
     public static final class Result {
         public final Path evidenceFile, modelFile, reportFile;
         public final String evidenceForAi;
+        public final String rawSha256;
         public Result(Path evidenceFile, Path modelFile, Path reportFile, String evidenceForAi) {
-            this.evidenceFile = evidenceFile; this.modelFile = modelFile; this.reportFile = reportFile; this.evidenceForAi = evidenceForAi;
+            this(evidenceFile, modelFile, reportFile, evidenceForAi, null);
+        }
+        public Result(Path evidenceFile, Path modelFile, Path reportFile, String evidenceForAi, String rawSha256) {
+            this.evidenceFile = evidenceFile; this.modelFile = modelFile; this.reportFile = reportFile;
+            this.evidenceForAi = evidenceForAi; this.rawSha256 = rawSha256;
         }
         public Path evidenceFile() { return evidenceFile; }
         public Path modelFile() { return modelFile; }
@@ -57,7 +62,8 @@ public final class AnalysisPipeline {
         Files.writeString(outputDir.resolve("menu-interaction-timeline.json"), GSON.toJson(timeline), StandardCharsets.UTF_8);
         String focused = MenuInteractionTimeline.aiSummary(timeline, includeMenuText);
         Files.writeString(outputDir.resolve("ai-summary.json"), focused, StandardCharsets.UTF_8);
-        return new Result(result.evidenceFile, result.modelFile, result.reportFile, focused);
+        return new Result(result.evidenceFile, result.modelFile, result.reportFile, focused,
+                scan.overview().get("raw_sha256").getAsString());
     }
     /** Explicit session paths for reproducible experiments. No random packet splitting is supported. */
     public static Result analyze(List<Path> trainingTraces, List<Path> testTraces, Path outputDir) throws IOException {

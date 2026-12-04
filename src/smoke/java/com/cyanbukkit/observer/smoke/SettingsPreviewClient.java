@@ -23,7 +23,7 @@ public final class SettingsPreviewClient implements ClientModInitializer {
             if (ticks == 100) ScreenshotRecorder.saveScreenshot(FabricLoader.getInstance().getGameDir().toFile(), "observer-api-settings.png", client.getFramebuffer(), 1, ignored -> {});
             if (ticks == 120) click(client.currentScreen, "隐私与授权");
             if (ticks == 160) ScreenshotRecorder.saveScreenshot(FabricLoader.getInstance().getGameDir().toFile(), "observer-privacy-settings.png", client.getFramebuffer(), 1, ignored -> {});
-            if (ticks == 180) click(client.currentScreen, "观测分析");
+            if (ticks == 180) click(client.currentScreen, "观测控制");
             if (ticks == 220) ScreenshotRecorder.saveScreenshot(FabricLoader.getInstance().getGameDir().toFile(), "observer-analysis-settings.png", client.getFramebuffer(), 1, ignored -> {});
             if (ticks == 240) {
                 var feed = com.cyanbukkit.observer.ObserverClient.feed();
@@ -39,7 +39,7 @@ public final class SettingsPreviewClient implements ClientModInitializer {
                 feed.record("menu_snapshot", "S2C", "minecraft:container_set_content", feed.acceptPacket("S2C", "minecraft:container_set_content", inventory));
                 feed.record("packet", "C2S", "minecraft:container_click", java.util.Map.of("slot", 0, "sync_id", 7, "click_type", "PICKUP"));
                 feed.record("visible_state_diff", "STATE", "client_snapshot", java.util.Map.of("source", "client_prediction", "changes", java.util.Map.of("health", java.util.Map.of("before", 20, "after", 18))));
-                client.setScreen(new com.cyanbukkit.observer.ui.ObservationScreen(client.currentScreen));
+                client.setScreen(new com.cyanbukkit.observer.ui.ObserverHubScreen(client.currentScreen, 1));
             }
             if (ticks == 260) ScreenshotRecorder.saveScreenshot(FabricLoader.getInstance().getGameDir().toFile(), "observer-live-events.png", client.getFramebuffer(), 1, ignored -> {});
             if (ticks == 280) click(client.currentScreen, "最新菜单");

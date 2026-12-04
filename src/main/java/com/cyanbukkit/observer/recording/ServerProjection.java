@@ -17,13 +17,20 @@ public final class ServerProjection {
         }
         if (packetId.equals("minecraft:container_close")) updates.put("menu_open", false);
         if (fields.containsKey("screen_type")) updates.put("menu_open", true);
-        for (String key : new String[]{"health", "food", "score_value", "cooldown_ticks"})
+        for (String key : new String[]{"health", "food", "saturation", "experience_level", "experience_progress", "experience_total", "score_value", "cooldown_ticks"})
             if (fields.containsKey(key)) updates.put(key, fields.get(key));
+        if (fields.containsKey("entity_id") && fields.containsKey("equipment_slots"))
+            updates.put("entity_equipment:" + fields.get("entity_id"), fields.get("equipment_slots"));
         if (fields.containsKey("block_pos")) updates.put("block:" + fields.get("block_pos"), fields.get("block"));
         if (fields.containsKey("entity_id") && fields.containsKey("entity_type"))
             updates.put("visible_entity:" + fields.get("entity_id"), fields.get("entity_type"));
         if (fields.containsKey("removed_from_client_view")) updates.put("entities_visibility_lost", fields.get("removed_from_client_view"));
         if (fields.containsKey("chunk_unloaded")) updates.put("chunk_visibility_lost", fields.get("chunk_unloaded"));
+        if (fields.containsKey("display_slot"))
+            updates.put("scoreboard_display:" + fields.get("display_slot"),
+                    Boolean.TRUE.equals(fields.get("objective_cleared")) ? "cleared" : "shown");
+        if (fields.containsKey("objective_mode")) updates.put("scoreboard_objective_mode", fields.get("objective_mode"));
+        if (Boolean.TRUE.equals(fields.get("score_reset"))) updates.put("scoreboard_score_reset", true);
         Map<String, Object> changes = new LinkedHashMap<>();
         updates.forEach((key, value) -> {
             if (!known.containsKey(key) || !Objects.equals(known.get(key), value)) {

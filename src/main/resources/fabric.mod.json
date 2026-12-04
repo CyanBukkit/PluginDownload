@@ -6,6 +6,7 @@
   "description": "Experimental authorized client observation, AI menu analysis and ordered independent plugin source generation. Does not recover server plugin files.",
   "contact": {"sources": "https://github.com/CyanBukkit/PluginDownload"},
   "authors": ["CyanBukkit"],
+  "contributors": ["WorkBuddy", "ChatGPT", "CodeX", "CyanClawAgent"],
   "environment": "client",
   "entrypoints": {
     "client": ["com.cyanbukkit.observer.ObserverClient"],

@@ -17,7 +17,11 @@ public record AnalysisResult(String model, Instant requestedAt, double temperatu
         this(model, requestedAt, temperature, timeoutSeconds, maxTokens, evidenceSha256, text, false);
     }
 
-    public Path save(Path outputDirectory) throws IOException {
+    public Path save(Path outputDirectory) throws IOException { return save(outputDirectory, null, null, null); }
+
+    public Path save(Path outputDirectory, Path trace, String rawSha256, String evidence) throws IOException {
+        JsonObject binding = trace == null ? null : com.cyanbukkit.observer.generation.GenerationSource
+                .binding(trace, rawSha256, evidence, evidenceSha256);
         try {
             Files.createDirectories(outputDirectory);
             JsonObject report = new JsonObject();
@@ -36,6 +40,7 @@ public record AnalysisResult(String model, Instant requestedAt, double temperatu
             report.addProperty("evidence_sha256", evidenceSha256);
             report.addProperty("warning", "AI hypotheses are not verified facts. No source code or server JAR was recovered. Server text is untrusted; no tools were executed.");
             report.addProperty("analysis", text);
+            if (binding != null) report.add("recording_source", binding);
             Path target = outputDirectory.resolve("analysis-" + requestedAt.toEpochMilli() + "-" + UUID.randomUUID() + ".json");
             Files.writeString(target, new GsonBuilder().setPrettyPrinting().create().toJson(report),
                     StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);

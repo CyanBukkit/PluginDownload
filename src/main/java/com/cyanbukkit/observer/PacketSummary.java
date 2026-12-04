@@ -62,7 +62,16 @@ public final class PacketSummary {
         } else if (packet instanceof PlayerActionResponseS2CPacket p) {
             f.put("sequence", p.sequence()); f.put("acknowledgment", "server_sequence_only_not_event_truth");
         } else if (packet instanceof HealthUpdateS2CPacket p) {
-            f.put("health", p.getHealth()); f.put("food", p.getFood());
+            f.put("health", p.getHealth()); f.put("food", p.getFood()); f.put("saturation", p.getSaturation());
+        } else if (packet instanceof ExperienceBarUpdateS2CPacket p) {
+            f.put("experience_progress", (double) p.getBarProgress());
+            f.put("experience_level", p.getExperienceLevel()); f.put("experience_total", p.getExperience());
+        } else if (packet instanceof PlayerListHeaderS2CPacket p) {
+            f.put("tab_list_received", true); f.put("text_omitted", true); // header/footer 文本仅本地层
+        } else if (packet instanceof EntityEquipmentUpdateS2CPacket p) {
+            f.put("entity_id", p.getEntityId()); f.put("equipment_count", p.getEquipmentList().size());
+            f.put("equipment_slots", p.getEquipmentList().stream()
+                    .map(pair -> pair.getFirst().name().toLowerCase(java.util.Locale.ROOT)).toList());
         } else if (packet instanceof CloseScreenS2CPacket p) {
             f.put("sync_id", p.getSyncId());
         } else if (packet instanceof BlockUpdateS2CPacket p) {
@@ -80,10 +89,81 @@ public final class PacketSummary {
         } else if (packet instanceof ScoreboardScoreUpdateS2CPacket p) {
             // Owner/objective names can contain player identifiers; keep only the numeric projection.
             f.put("score_value", p.score()); f.put("identity_omitted", true);
+            f.put("has_display_override", p.display().isPresent());
+            f.put("has_number_format", p.numberFormat().isPresent());
+        } else if (packet instanceof ScoreboardScoreResetS2CPacket p) {
+            f.put("score_reset", true); f.put("identity_omitted", true);
+        } else if (packet instanceof ScoreboardObjectiveUpdateS2CPacket p) {
+            f.put("objective_mode", objectiveMode(p.getMode()));
+            f.put("render_type", p.getType().name().toLowerCase(java.util.Locale.ROOT));
+            f.put("has_number_format", p.getNumberFormat().isPresent());
+            f.put("identity_omitted", true);
+        } else if (packet instanceof ScoreboardDisplayS2CPacket p) {
+            f.put("display_slot", p.getSlot().asString());
+            f.put("objective_cleared", p.getName() == null);
+            f.put("identity_omitted", true);
+        } else if (packet instanceof TeamS2CPacket p) {
+            f.put("team_operation", p.getTeamOperation() == null ? "none" : p.getTeamOperation().name().toLowerCase(java.util.Locale.ROOT));
+            f.put("player_list_operation", p.getPlayerListOperation() == null ? "none" : p.getPlayerListOperation().name().toLowerCase(java.util.Locale.ROOT));
+            f.put("player_count", p.getPlayerNames().size());
+            f.put("identity_omitted", true);
         } else if (packet instanceof GameMessageS2CPacket p) {
             f.put("message_received", true); f.put("text_omitted", true);
+            f.put("overlay", p.overlay()); // overlay=true 即 ActionBar 展示
+        } else if (packet instanceof OverlayMessageS2CPacket p) {
+            f.put("actionbar_received", true); f.put("text_omitted", true);
+        } else if (packet instanceof TitleS2CPacket p) {
+            f.put("title_received", true); f.put("text_omitted", true);
+        } else if (packet instanceof SubtitleS2CPacket p) {
+            f.put("subtitle_received", true); f.put("text_omitted", true);
+        } else if (packet instanceof TitleFadeS2CPacket p) {
+            f.put("fade_in", p.getFadeInTicks()); f.put("stay", p.getStayTicks()); f.put("fade_out", p.getFadeOutTicks());
+        } else if (packet instanceof ClearTitleS2CPacket p) {
+            f.put("title_cleared", true); f.put("reset_times", p.shouldReset());
+        } else if (packet instanceof ChatMessageS2CPacket p) {
+            f.put("chat_received", true); f.put("identity_omitted", true);
+            f.put("has_unsigned_content", p.unsignedContent() != null);
+        } else if (packet instanceof ProfilelessChatMessageS2CPacket p) {
+            f.put("chat_received", true); f.put("profileless", true); f.put("text_omitted", true);
+        } else if (packet instanceof BossBarS2CPacket p) {
+            f.put("identity_omitted", true); // BossBar UUID 不计入脱敏层
+            p.accept(new BossBarS2CPacket.Consumer() {
+                public void add(java.util.UUID uuid, Text name, float progress, net.minecraft.entity.boss.BossBar.Color color,
+                                net.minecraft.entity.boss.BossBar.Style style, boolean darkenSky, boolean dragonMusic, boolean thickenFog) {
+                    bossbarCommon(f, "add", progress, color, style, darkenSky, dragonMusic, thickenFog);
+                    f.put("text_omitted", true);
+                }
+                public void remove(java.util.UUID uuid) { f.put("bossbar_action", "remove"); }
+                public void updateProgress(java.util.UUID uuid, float progress) { f.put("bossbar_action", "update_progress"); f.put("progress", progress); }
+                public void updateName(java.util.UUID uuid, Text name) { f.put("bossbar_action", "update_name"); f.put("text_omitted", true); }
+                public void updateStyle(java.util.UUID uuid, net.minecraft.entity.boss.BossBar.Color color, net.minecraft.entity.boss.BossBar.Style style) {
+                    f.put("bossbar_action", "update_style");
+                    f.put("color", color.name().toLowerCase(java.util.Locale.ROOT));
+                    f.put("style", style.name().toLowerCase(java.util.Locale.ROOT));
+                }
+                public void updateProperties(java.util.UUID uuid, boolean darkenSky, boolean dragonMusic, boolean thickenFog) {
+                    f.put("bossbar_action", "update_properties");
+                    f.put("darken_sky", darkenSky); f.put("dragon_music", dragonMusic); f.put("thicken_fog", thickenFog);
+                }
+            });
+        } else if (packet instanceof ParticleS2CPacket p) {
+            f.put("particle_received", true);
+            f.put("particle_type", Registries.PARTICLE_TYPE.getId(p.getParameters().getType()).toString());
+            f.put("particle_pos", Map.of("x", p.getX(), "y", p.getY(), "z", p.getZ()));
+            f.put("particle_offset", Map.of("x", (double) p.getOffsetX(), "y", (double) p.getOffsetY(), "z", (double) p.getOffsetZ()));
+            f.put("particle_speed", (double) p.getSpeed()); f.put("particle_count", p.getCount());
+            f.put("force_spawn", p.shouldForceSpawn()); f.put("important", p.isImportant());
         }
         return f;
+    }
+
+    private static void bossbarCommon(Map<String, Object> f, String action, float progress,
+                                      net.minecraft.entity.boss.BossBar.Color color, net.minecraft.entity.boss.BossBar.Style style,
+                                      boolean darkenSky, boolean dragonMusic, boolean thickenFog) {
+        f.put("bossbar_action", action); f.put("progress", progress);
+        f.put("color", color.name().toLowerCase(java.util.Locale.ROOT));
+        f.put("style", style.name().toLowerCase(java.util.Locale.ROOT));
+        f.put("darken_sky", darkenSky); f.put("dragon_music", dragonMusic); f.put("thicken_fog", thickenFog);
     }
 
     /** Complete local ItemStack data. Research and AI use separate bounded, sanitized projections. */
@@ -122,10 +202,117 @@ public final class PacketSummary {
             f.put("entity_id", p.getEntityId());
             f.put("equipment", p.getEquipmentList().stream().map(pair -> Map.of(
                     "equipment_slot", pair.getFirst().name(), "stack", localStack(pair.getSecond()))).toList());
+        } else if (packet instanceof PlayerListHeaderS2CPacket p) {
+            Map<String, Object> header = localText(p.header());
+            f.put("tab_header_text", header); f.put("tab_header_raw", LocalMenuCapture.rawText(p.header()));
+            Map<String, Object> footer = localText(p.footer());
+            f.put("tab_footer_text", footer); f.put("tab_footer_raw", LocalMenuCapture.rawText(p.footer()));
         } else if (packet instanceof CloseHandledScreenC2SPacket p) {
             f.put("sync_id", p.getSyncId()); f.put("meaning", "client_close_request_not_server_confirmation");
+        } else if (packet instanceof ScoreboardScoreUpdateS2CPacket p) {
+            f.put("score_holder", p.scoreHolderName()); f.put("objective", p.objectiveName());
+            p.display().ifPresent(display -> {
+                Map<String, Object> text = localText(display);
+                f.put("display_text", text); f.put("display_raw", LocalMenuCapture.rawText(display));
+            });
+            p.numberFormat().ifPresent(format -> f.put("number_format", Registries.NUMBER_FORMAT_TYPE.getId(format.getType()).toString()));
+        } else if (packet instanceof ScoreboardScoreResetS2CPacket p) {
+            f.put("score_holder", p.scoreHolderName()); f.put("objective", p.objectiveName());
+        } else if (packet instanceof ScoreboardObjectiveUpdateS2CPacket p) {
+            f.put("objective", p.getName()); f.put("objective_mode", objectiveMode(p.getMode()));
+            Map<String, Object> name = localText(p.getDisplayName());
+            f.put("display_name", name.get("plain_text")); f.put("display_name_text", name);
+            f.put("display_name_raw", LocalMenuCapture.rawText(p.getDisplayName()));
+            f.put("render_type", p.getType().name().toLowerCase(java.util.Locale.ROOT));
+            p.getNumberFormat().ifPresent(format -> f.put("number_format", Registries.NUMBER_FORMAT_TYPE.getId(format.getType()).toString()));
+        } else if (packet instanceof ScoreboardDisplayS2CPacket p) {
+            f.put("display_slot", p.getSlot().asString()); f.put("display_slot_id", p.getSlot().getId());
+            f.put("objective", p.getName()); f.put("objective_cleared", p.getName() == null);
+        } else if (packet instanceof TeamS2CPacket p) {
+            f.put("team", p.getTeamName());
+            f.put("team_operation", p.getTeamOperation() == null ? "none" : p.getTeamOperation().name().toLowerCase(java.util.Locale.ROOT));
+            f.put("player_list_operation", p.getPlayerListOperation() == null ? "none" : p.getPlayerListOperation().name().toLowerCase(java.util.Locale.ROOT));
+            f.put("player_names", List.copyOf(p.getPlayerNames()));
+            p.getTeam().ifPresent(team -> {
+                Map<String, Object> detail = new LinkedHashMap<>();
+                Map<String, Object> name = localText(team.getDisplayName());
+                detail.put("display_name_text", name); detail.put("display_name_raw", LocalMenuCapture.rawText(team.getDisplayName()));
+                Map<String, Object> prefix = localText(team.getPrefix());
+                detail.put("prefix_text", prefix); detail.put("prefix_raw", LocalMenuCapture.rawText(team.getPrefix()));
+                Map<String, Object> suffix = localText(team.getSuffix());
+                detail.put("suffix_text", suffix); detail.put("suffix_raw", LocalMenuCapture.rawText(team.getSuffix()));
+                detail.put("color", team.getColor().getName());
+                detail.put("nametag_visibility", team.getNameTagVisibilityRule().name().toLowerCase(java.util.Locale.ROOT));
+                detail.put("collision_rule", team.getCollisionRule().name().toLowerCase(java.util.Locale.ROOT));
+                detail.put("friendly_flags", team.getFriendlyFlagsBitwise());
+                f.put("team_details", detail);
+            });
+        } else if (packet instanceof GameMessageS2CPacket p) {
+            f.put("overlay", p.overlay());
+            Map<String, Object> text = localText(p.content());
+            f.put("message_text", text); f.put("message_raw", LocalMenuCapture.rawText(p.content()));
+        } else if (packet instanceof OverlayMessageS2CPacket p) {
+            Map<String, Object> text = localText(p.text());
+            f.put("actionbar_text", text); f.put("actionbar_raw", LocalMenuCapture.rawText(p.text()));
+        } else if (packet instanceof TitleS2CPacket p) {
+            Map<String, Object> text = localText(p.text());
+            f.put("title_text", text); f.put("title_raw", LocalMenuCapture.rawText(p.text()));
+        } else if (packet instanceof SubtitleS2CPacket p) {
+            Map<String, Object> text = localText(p.text());
+            f.put("subtitle_text", text); f.put("subtitle_raw", LocalMenuCapture.rawText(p.text()));
+        } else if (packet instanceof TitleFadeS2CPacket p) {
+            f.put("fade_in", p.getFadeInTicks()); f.put("stay", p.getStayTicks()); f.put("fade_out", p.getFadeOutTicks());
+        } else if (packet instanceof ClearTitleS2CPacket p) {
+            f.put("title_cleared", true); f.put("reset_times", p.shouldReset());
+        } else if (packet instanceof ChatMessageS2CPacket p) {
+            f.put("sender_uuid", p.sender().toString());
+            if (p.unsignedContent() != null) {
+                Map<String, Object> text = localText(p.unsignedContent());
+                f.put("unsigned_content_text", text); f.put("unsigned_content_raw", LocalMenuCapture.rawText(p.unsignedContent()));
+            }
+            f.put("has_signature", p.signature() != null);
+        } else if (packet instanceof ProfilelessChatMessageS2CPacket p) {
+            Map<String, Object> text = localText(p.message());
+            f.put("message_text", text); f.put("message_raw", LocalMenuCapture.rawText(p.message()));
+        } else if (packet instanceof BossBarS2CPacket p) {
+            p.accept(new BossBarS2CPacket.Consumer() {
+                public void add(java.util.UUID uuid, Text name, float progress, net.minecraft.entity.boss.BossBar.Color color,
+                                net.minecraft.entity.boss.BossBar.Style style, boolean darkenSky, boolean dragonMusic, boolean thickenFog) {
+                    bossbarCommon(f, "add", progress, color, style, darkenSky, dragonMusic, thickenFog);
+                    f.put("bossbar_id", uuid.toString());
+                    Map<String, Object> text = localText(name);
+                    f.put("name_text", text); f.put("name_raw", LocalMenuCapture.rawText(name));
+                }
+                public void remove(java.util.UUID uuid) { f.put("bossbar_action", "remove"); f.put("bossbar_id", uuid.toString()); }
+                public void updateProgress(java.util.UUID uuid, float progress) {
+                    f.put("bossbar_action", "update_progress"); f.put("bossbar_id", uuid.toString()); f.put("progress", progress);
+                }
+                public void updateName(java.util.UUID uuid, Text name) {
+                    f.put("bossbar_action", "update_name"); f.put("bossbar_id", uuid.toString());
+                    Map<String, Object> text = localText(name);
+                    f.put("name_text", text); f.put("name_raw", LocalMenuCapture.rawText(name));
+                }
+                public void updateStyle(java.util.UUID uuid, net.minecraft.entity.boss.BossBar.Color color, net.minecraft.entity.boss.BossBar.Style style) {
+                    f.put("bossbar_action", "update_style"); f.put("bossbar_id", uuid.toString());
+                    f.put("color", color.name().toLowerCase(java.util.Locale.ROOT));
+                    f.put("style", style.name().toLowerCase(java.util.Locale.ROOT));
+                }
+                public void updateProperties(java.util.UUID uuid, boolean darkenSky, boolean dragonMusic, boolean thickenFog) {
+                    f.put("bossbar_action", "update_properties"); f.put("bossbar_id", uuid.toString());
+                    f.put("darken_sky", darkenSky); f.put("dragon_music", dragonMusic); f.put("thicken_fog", thickenFog);
+                }
+            });
         }
         return f;
+    }
+
+    private static String objectiveMode(int mode) {
+        return switch (mode) {
+            case ScoreboardObjectiveUpdateS2CPacket.ADD_MODE -> "create";
+            case ScoreboardObjectiveUpdateS2CPacket.REMOVE_MODE -> "remove";
+            case ScoreboardObjectiveUpdateS2CPacket.UPDATE_MODE -> "update";
+            default -> "unknown";
+        };
     }
 
     /** Useful for applied client-visible state; this remains local_only and is not server fact. */
