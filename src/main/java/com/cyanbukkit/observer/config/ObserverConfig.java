@@ -16,6 +16,8 @@ public final class ObserverConfig {
     public boolean includeMenuTextForAi;
     public double temperature = 0.2;
     public int timeoutSeconds = 45;
+    /** 1 is serial; independent generation tasks otherwise use separate bounded AI requests. */
+    public int generationMaxConcurrency = 3;
 
     public ObserverConfig copy() {
         ObserverConfig copy = new ObserverConfig();
@@ -31,6 +33,7 @@ public final class ObserverConfig {
         copy.includeMenuTextForAi = includeMenuTextForAi;
         copy.temperature = temperature;
         copy.timeoutSeconds = timeoutSeconds;
+        copy.generationMaxConcurrency = generationMaxConcurrency;
         return copy;
     }
 
@@ -43,6 +46,8 @@ public final class ObserverConfig {
             throw new IllegalArgumentException("温度必须在 0 到 2 之间。");
         if (timeoutSeconds < 5 || timeoutSeconds > 180)
             throw new IllegalArgumentException("超时必须在 5 到 180 秒之间。");
+        if (generationMaxConcurrency < 1 || generationMaxConcurrency > 8)
+            throw new IllegalArgumentException("子代理最大并发必须在 1 到 8 之间。");
         if (apiKey == null || apiKey.length() > 2048 || apiKey.chars().anyMatch(c -> c < 32 || c > 126))
             throw new IllegalArgumentException("API Key 格式无效（不可包含换行或非 ASCII 字符）。");
     }

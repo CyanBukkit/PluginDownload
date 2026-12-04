@@ -344,10 +344,11 @@ public final class ObserverClient implements ClientModInitializer {
                             return CompletableFuture.failedFuture(new com.cyanbukkit.observer.ai.AiException("AI 授权已撤回；生成已停止。"));
                         return com.cyanbukkit.observer.ai.OpenAiChatClient.exploreTrace(
                                 config, input.trace(), config.includeMenuTextForAi);
-                    });
+                    }, config.generationMaxConcurrency);
             generationTaskSource = input.trace().getFileName() + " · " + input.report().getFileName();
             generationSession.start();
-            return "先勘察并拆解完整流程，再依次生成框架、全部玩法与整合代码，最后逐项静态核对并限次修补（多次请求，可能计费）。";
+            return "先核对完整玩法证据和接口，再按依赖调度子代理（最大并发 " + config.generationMaxConcurrency
+                    + "），最后统一整合与逐项静态核对（多次请求，可能计费）。";
         } catch (IllegalArgumentException | com.cyanbukkit.observer.ai.AiException e) { return e.getMessage(); }
         catch (RuntimeException e) { return "无法准备生成任务；未运行生成代码。"; }
     }

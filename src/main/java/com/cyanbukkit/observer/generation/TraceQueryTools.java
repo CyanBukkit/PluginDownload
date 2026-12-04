@@ -24,6 +24,7 @@ import java.util.TreeMap;
  */
 public final class TraceQueryTools {
     public static final int MAX_RESULT_BYTES = 12 * 1024;
+    public static final int MAX_GAMEPLAY_BYTES = 48 * 1024;
     private static final long MAX_FILE_BYTES = 1024L * 1024 * 1024;
     private static final long MAX_ROWS = 5_000_000;
     private static final int MAX_QUERY_LIMIT = 50;
@@ -113,11 +114,131 @@ public final class TraceQueryTools {
         });
         result.addProperty("total_records", rows[0]);
         result.addProperty("span_ms", first[0] < 0 ? 0 : (last[0] - first[0]) / 1_000_000);
+        result.addProperty("first_ms", Math.max(0, first[0] / 1_000_000));
+        result.addProperty("last_ms", Math.max(0, last[0] / 1_000_000));
         result.addProperty("text_authorized", allowText);
         result.add("kinds", counts(kinds, 32));
         result.add("top_packets", counts(packets, 40));
         overview = result.deepCopy();
         return result;
+    }
+
+    /** Mandatory host-built projection, independent of whether the model chooses to call tools. */
+    public JsonObject gameplayEvidence() throws IOException {
+        JsonObject summary = overview();
+        long first = summary.get("first_ms").getAsLong(), last = summary.get("last_ms").getAsLong();
+        long width = Math.max(1, (last - first) / 6 + 1);
+        Map<String, List<JsonObject>> samples = new TreeMap<>();
+        Map<String, Long> totals = new TreeMap<>();
+        long[] lineNumber = {0}, invalid = {0};
+        scan(line -> {
+            long lineId = ++lineNumber[0];
+            JsonObject row = parse(line);
+            if (row == null) { invalid[0]++; return; }
+            JsonObject fields = object(row, "fields");
+            String packet = string(fields, "packet_id");
+            String category = gameplayCategory(packet, string(row, "kind"));
+            if (category == null) return;
+            long elapsed = number(row, "elapsed_ns", 0) / 1_000_000;
+            int window = (int) Math.clamp((elapsed - first) / width, 0, 5);
+            String key = window + ":" + category;
+            totals.merge(key, 1L, Long::sum);
+            JsonObject event = new JsonObject();
+            event.addProperty("evidence_id", "play-line-" + lineId);
+            event.addProperty("seq", number(row, "seq", -1));
+            event.addProperty("elapsed_ms", elapsed);
+            event.addProperty("category", category);
+            event.addProperty("packet_id", packet);
+            event.add("fields", gameplayFields(fields, 0));
+            List<JsonObject> selected = samples.computeIfAbsent(key, ignored -> new ArrayList<>());
+            if (selected.size() < 2) selected.add(event);
+            else selected.set(1, event); // Always retain the end of each window, never just the menu prefix.
+        });
+        JsonObject result = new JsonObject();
+        result.addProperty("schema", "gameplay-evidence-v1");
+        result.addProperty("text_authorized", allowText);
+        result.addProperty("first_ms", first);
+        result.addProperty("last_ms", last);
+        result.addProperty("invalid_rows", invalid[0]);
+        result.addProperty("truncated", invalid[0] > 0);
+        JsonArray windows = new JsonArray(), events = new JsonArray();
+        long omitted = 0;
+        for (var entry : totals.entrySet()) {
+            int window = Integer.parseInt(entry.getKey().substring(0, 1));
+            JsonObject bucket = new JsonObject();
+            bucket.addProperty("window", window);
+            bucket.addProperty("start_ms", first + width * window);
+            bucket.addProperty("end_ms", Math.min(last, first + width * (window + 1) - 1));
+            bucket.addProperty("category", entry.getKey().substring(2));
+            bucket.addProperty("count", entry.getValue());
+            windows.add(bucket);
+            omitted += entry.getValue() - samples.get(entry.getKey()).size();
+        }
+        samples.values().stream().flatMap(List::stream)
+                .sorted(java.util.Comparator.comparingLong(e -> e.get("elapsed_ms").getAsLong())).forEach(events::add);
+        result.add("windows", windows);
+        result.add("events", events);
+        result.addProperty("omitted_events", omitted);
+        result.addProperty("scope", "Bounded client observations across six time windows; not server truth or full gameplay coverage. Raw NBT and unapproved text are excluded.");
+        if (result.toString().getBytes(StandardCharsets.UTF_8).length > MAX_GAMEPLAY_BYTES)
+            throw new IOException("玩法证据超过 48 KiB；未截断录制结尾");
+        return result;
+    }
+
+    private static String gameplayCategory(String packet, String kind) {
+        if (kind.equals("semantic_action")) return "interaction";
+        if (!kind.equals("packet")) return null;
+        if (packet.matches(".*(chat|action_bar|title|subtitle).*")) return "messages";
+        if (packet.matches(".*(score|objective|team|boss_event).*")) return "round_display";
+        if (packet.matches(".*(equipment|inventory|container_set_slot|container_set_content|set_player_inventory|held_slot|carried_item).*")) return "equipment";
+        if (packet.matches(".*(interact|attack|damage|explod|entity_event|entity_status).*")) return "combat";
+        if (packet.matches(".*(respawn|game_event|health|position|teleport|disconnect|experience).*")
+                && !packet.contains("move") && !packet.contains("entity") && !packet.contains("spawn")) return "lifecycle";
+        if (packet.matches(".*(use_item|player_action|swing|use_entity).*")) return "interaction";
+        if (packet.matches(".*(block_update|block_event|remove_entities).*")) return "world_changes";
+        return null;
+    }
+
+    private static final Set<String> GAMEPLAY_FIELDS = Set.of(
+            "direction", "action", "hand", "entity_id", "entity_type", "health", "food",
+            "progress", "color", "style", "bossbar_action", "score_value", "objective_mode",
+            "team_operation", "player_list_operation", "player_count", "slot", "selected_slot",
+            "stack", "stacks", "equipment_slot", "item", "item_id", "id", "count", "empty", "equipment", "equipment_slots",
+            "slot_count", "overlay", "value", "reason", "game_mode", "event", "event_id",
+            "experience_level", "cooldown_ticks", "block", "type");
+    private static final Set<String> GAMEPLAY_TEXT = Set.of("title", "title_text", "subtitle_text",
+            "name_text", "display_name", "message_text", "unsigned_content_text", "actionbar_text",
+            "score_holder", "objective");
+
+    private JsonObject gameplayFields(JsonObject fields, int depth) {
+        JsonObject out = new JsonObject();
+        for (var entry : fields.entrySet()) {
+            String key = entry.getKey();
+            JsonElement value = entry.getValue();
+            if (allowText && GAMEPLAY_TEXT.contains(key)) {
+                String text = textOf(value);
+                if (text != null) {
+                    out.addProperty(key, text.substring(0, Math.min(96, text.length())));
+                    if (text.length() > 96) out.addProperty("text_truncated", true);
+                }
+            } else if (GAMEPLAY_FIELDS.contains(key)) {
+                if (value.isJsonPrimitive()) {
+                    if (!value.getAsJsonPrimitive().isString() || value.getAsString().length() <= 64) out.add(key, value);
+                    else out.addProperty("fields_truncated", true);
+                } else if (value.isJsonObject() && depth < 3) out.add(key, gameplayFields(value.getAsJsonObject(), depth + 1));
+                else if (value.isJsonArray() && depth < 2) {
+                    JsonArray items = new JsonArray();
+                    int limit = key.equals("stacks") ? 9 : 6;
+                    for (JsonElement item : value.getAsJsonArray()) {
+                        if (items.size() >= limit) { out.addProperty("items_truncated", true); break; }
+                        if (item.isJsonObject()) items.add(gameplayFields(item.getAsJsonObject(), depth + 1));
+                        else if (item.isJsonPrimitive() && item.toString().length() <= 64) items.add(item);
+                    }
+                    out.add(key, items);
+                }
+            }
+        }
+        return out;
     }
 
     private JsonObject queryEvents(JsonObject args) throws IOException {
@@ -339,8 +460,7 @@ public final class TraceQueryTools {
             String line;
             while ((line = reader.readLine()) != null) {
                 if (++rows[0] > MAX_ROWS) throw errorTask("录制超过 500 万行工具扫描上限");
-                if (line.length() > 2 * 1024 * 1024) continue;
-                consumer.accept(line);
+                consumer.accept(line.length() > 2 * 1024 * 1024 ? "" : line);
             }
         } catch (RuntimeException e) {
             if (e.getCause() instanceof IOException io) throw io;

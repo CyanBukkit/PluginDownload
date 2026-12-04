@@ -119,4 +119,29 @@ class TraceQueryToolsTest {
         JsonObject result = JsonParser.parseString(tools.execute("nope", "{}")).getAsJsonObject();
         assertEquals("unknown_tool", result.get("error").getAsString());
     }
+
+    @Test void mandatoryGameplayEvidenceIncludesEndAndSeparatesCombatEquipmentAndOutcomes() throws Exception {
+        Path file = dir.resolve("tnt.jsonl");
+        StringBuilder trace = new StringBuilder();
+        for (int i = 0; i < 60; i++) {
+            JsonObject row = new JsonObject(); row.addProperty("seq", i + 1);
+            row.addProperty("kind", "packet"); row.addProperty("elapsed_ns", i * 1_000_000_000L);
+            JsonObject fields = new JsonObject(); fields.addProperty("direction", "S2C");
+            fields.addProperty("packet_id", "minecraft:boss_event"); fields.addProperty("progress", i / 60.0);
+            row.add("fields", fields); trace.append(row).append('\n');
+        }
+        trace.append("{\"seq\":61,\"kind\":\"packet\",\"elapsed_ns\":60000000000,\"fields\":{\"packet_id\":\"minecraft:set_equipment\",\"equipment\":[{\"equipment_slot\":\"HEAD\",\"stack\":{\"item\":\"minecraft:tnt\",\"count\":1,\"item_nbt_snbt\":\"NBT_SECRET\"}}]}}\n");
+        trace.append("{\"seq\":62,\"kind\":\"packet\",\"elapsed_ns\":61000000000,\"fields\":{\"packet_id\":\"minecraft:interact\",\"action\":\"attack\",\"entity_id\":7}}\n");
+        trace.append("{\"seq\":63,\"kind\":\"packet\",\"elapsed_ns\":62000000000,\"fields\":{\"packet_id\":\"minecraft:set_title_text\",\"title_text\":{\"plain_text\":\"胜利_END_CANARY\"},\"title_raw\":\"RAW_SECRET\"}}\n");
+        Files.writeString(file, trace);
+        JsonObject evidence = new TraceQueryTools(file, true).gameplayEvidence();
+        String json = evidence.toString();
+        assertTrue(json.contains("minecraft:tnt")); assertTrue(json.contains("attack"));
+        assertTrue(json.contains("胜利_END_CANARY")); assertTrue(json.contains("play-line-63"));
+        assertFalse(json.contains("NBT_SECRET")); assertFalse(json.contains("RAW_SECRET"));
+        assertTrue(evidence.get("omitted_events").getAsInt() > 0);
+        assertTrue(json.getBytes(StandardCharsets.UTF_8).length <= TraceQueryTools.MAX_GAMEPLAY_BYTES);
+        String unauthorized = new TraceQueryTools(file, false).gameplayEvidence().toString();
+        assertFalse(unauthorized.contains("END_CANARY")); assertTrue(unauthorized.contains("minecraft:tnt"));
+    }
 }

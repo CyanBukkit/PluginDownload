@@ -372,7 +372,7 @@ public class PluginGenerationSessionTest {
             });
             session.start(); done(session); assertFailed(session);
             assertEquals("failed", session.snapshot().tasks().getFirst().status());
-            assertEquals("pending", session.snapshot().tasks().get(1).status());
+            assertEquals("blocked", session.snapshot().tasks().get(1).status());
             assertEquals(3, count.get()); assertFalse(Files.exists(session.snapshot().outputDirectory().resolve(STATE)));
         }
     }
@@ -527,6 +527,141 @@ public class PluginGenerationSessionTest {
         var session = session(input -> CompletableFuture.failedFuture(new IllegalStateException("sk-secret C:/private/file full provider body")));
         session.start(); done(session); assertFailed(session);
         assertFalse(session.snapshot().status().contains("sk-secret")); assertFalse(session.snapshot().status().contains("C:/"));
+    }
+
+    @Test void subagentsRespectLimitAndReleaseSlotsBeforeSlowSiblingsFinish() throws Exception {
+        FakeTransport wire = new FakeTransport();
+        var session = concurrentSession(wire, 2); session.start();
+        Call design = wire.take(); design.answer.complete(workflow().toString());
+        Call planning = wire.take();
+        assertEquals(2, planning.input.get("max_concurrency").getAsInt());
+        planning.answer.complete(parallelPlan().toString());
+        Call framework = wire.take(); framework.answer.complete(answer(framework.input));
+        Call slow = wire.take(), fast = wire.take();
+        assertEquals("task-2", slow.input.get("agent_id").getAsString());
+        assertEquals("task-3", fast.input.get("agent_id").getAsString());
+        assertEquals(2, session.snapshot().tasks().stream().filter(t -> t.status().equals("running")).count());
+        assertTrue(wire.pending.isEmpty());
+        fast.answer.complete(answer(fast.input));
+        Call next = wire.take();
+        assertEquals("task-4", next.input.get("agent_id").getAsString());
+        assertFalse(slow.answer.isDone());
+        assertEquals(1, next.input.getAsJsonObject("previous_files").getAsJsonArray("files").size(),
+                "Sibling output must not leak into an independent agent context");
+        next.answer.complete(answer(next.input));
+        slow.answer.complete(answer(slow.input));
+        Call integration = wire.take(); assertEquals("integration", integration.input.getAsJsonObject("task").get("stage").getAsString());
+        assertEquals(4, integration.input.getAsJsonObject("previous_files").getAsJsonArray("files").size());
+        integration.answer.complete(answer(integration.input));
+        Call review = wire.take(); review.answer.complete(review(true).toString());
+        done(session); assertEquals(SUCCESS, session.snapshot().status());
+        JsonArray events = JsonParser.parseString(Files.readString(session.snapshot().outputDirectory().resolve("progress.json"))).getAsJsonArray();
+        for (var event : events) assertTrue(event.getAsJsonObject().get("active_agents").getAsInt() <= 2);
+    }
+
+    @Test void cancellationCancelsEveryAgentAndNeverStartsIntegration() throws Exception {
+        FakeTransport wire = new FakeTransport(); var session = concurrentSession(wire, 3); session.start();
+        wire.take().answer.complete(workflow().toString());
+        wire.take().answer.complete(parallelPlan().toString());
+        Call framework = wire.take(); framework.answer.complete(answer(framework.input));
+        List<Call> agents = List.of(wire.take(), wire.take(), wire.take());
+        session.cancel(); done(session);
+        assertTrue(agents.stream().allMatch(call -> call.answer.isCancelled()));
+        assertTrue(wire.pending.isEmpty());
+        assertTrue(session.snapshot().tasks().stream().noneMatch(t -> t.status().equals("running")));
+        assertFalse(Files.exists(session.snapshot().outputDirectory().resolve(MAIN)));
+    }
+
+    @Test void sharedFileRewriteWaitsForItsOwnerAndReceivesCommittedSource() throws Exception {
+        JsonObject plan = parallelPlan();
+        JsonObject rewrite = plan.getAsJsonArray("tasks").get(3).getAsJsonObject();
+        rewrite.add("files", strings(GAME)); rewrite.add("depends_on", strings("task-2"));
+        FakeTransport wire = new FakeTransport(); var session = concurrentSession(wire, 3); session.start();
+        wire.take().answer.complete(workflow().toString()); wire.take().answer.complete(plan.toString());
+        Call framework = wire.take(); framework.answer.complete(answer(framework.input));
+        Call owner = wire.take(), sibling = wire.take();
+        assertTrue(wire.pending.isEmpty());
+        owner.answer.complete(answer(owner.input));
+        Call rewriting = wire.take(); assertEquals("task-4", rewriting.input.get("agent_id").getAsString());
+        assertEquals(GAME_SOURCE, prior(rewriting, GAME)); assertFalse(sibling.answer.isDone());
+        String updated = GAME_SOURCE + "\n// integrated refinement\n";
+        rewriting.answer.complete(response(GAME, updated)); sibling.answer.complete(answer(sibling.input));
+        Call integration = wire.take(); assertEquals(updated, prior(integration, GAME));
+        integration.answer.complete(answer(integration.input)); wire.take().answer.complete(review(true).toString());
+        done(session); assertEquals(SUCCESS, session.snapshot().status());
+        assertEquals(updated, Files.readString(session.snapshot().outputDirectory().resolve(GAME)));
+    }
+
+    @Test void failedAgentCancelsSiblingsEvenWhenEarlierAgentNeverReturns() throws Exception {
+        FakeTransport wire = new FakeTransport(); var session = concurrentSession(wire, 3); session.start();
+        wire.take().answer.complete(workflow().toString());
+        wire.take().answer.complete(parallelPlan().toString());
+        Call framework = wire.take(); framework.answer.complete(answer(framework.input));
+        Call stuck = wire.take(), failed = wire.take(), sibling = wire.take();
+        failed.answer.completeExceptionally(new IllegalStateException("provider failure"));
+        done(session); assertFailed(session);
+        assertTrue(stuck.answer.isCancelled()); assertTrue(sibling.answer.isCancelled());
+        assertEquals("failed", session.snapshot().tasks().get(2).status());
+        assertTrue(wire.pending.isEmpty());
+        assertFalse(Files.exists(session.snapshot().outputDirectory().resolve(MAIN)));
+    }
+
+    @Test void agentContextUsesDependencyVersionInsteadOfUnrelatedLaterRewrite() throws Exception {
+        JsonObject plan = parallelPlan(); JsonArray tasks = plan.getAsJsonArray("tasks");
+        JsonObject rewrite = tasks.get(3).getAsJsonObject();
+        rewrite.add("files", strings(GAME)); rewrite.add("depends_on", strings("task-2"));
+        JsonObject integration = tasks.remove(4).getAsJsonObject();
+        tasks.add(task("task-5", "gameplay", "src/main/resources/independent.yml", "task-2"));
+        integration.addProperty("id", "task-6"); integration.add("depends_on", strings("task-3", "task-4", "task-5"));
+        tasks.add(integration);
+        FakeTransport wire = new FakeTransport(); var session = concurrentSession(wire, 2); session.start();
+        wire.take().answer.complete(workflow().toString()); wire.take().answer.complete(plan.toString());
+        Call framework = wire.take(); framework.answer.complete(answer(framework.input));
+        Call owner = wire.take(), slow = wire.take(); owner.answer.complete(answer(owner.input));
+        Call rewriting = wire.take(); rewriting.answer.complete(response(GAME, GAME_SOURCE + "\n// later rewrite\n"));
+        Call independent = wire.take();
+        assertEquals("task-5", independent.input.get("agent_id").getAsString());
+        assertEquals(GAME_SOURCE, prior(independent, GAME));
+        independent.answer.complete(answer(independent.input)); slow.answer.complete(answer(slow.input));
+        Call main = wire.take(); assertTrue(prior(main, GAME).contains("later rewrite"));
+        main.answer.complete(answer(main.input)); wire.take().answer.complete(review(true).toString());
+        done(session); assertEquals(SUCCESS, session.snapshot().status());
+    }
+
+    @Test void gameplayEvidenceMustBeCoveredAndIsPreservedThroughEveryPhase() throws Exception {
+        JsonObject gameplay = json("{\"schema\":\"gameplay-evidence-v1\",\"events\":[{\"evidence_id\":\"play-line-99\",\"category\":\"combat\"}]}");
+        for (boolean coversGameplay : List.of(false, true)) {
+            JsonObject design = workflow();
+            if (coversGameplay) design.getAsJsonArray("requirements").get(0).getAsJsonObject().getAsJsonArray("evidence_ids").add("play-line-99");
+            var session = new PluginGenerationSession(temporary,
+                    () -> new PluginGenerationSession.Input(EVIDENCE, "analysis", null, gameplay), input -> {
+                JsonObject request = json(input);
+                assertEquals(gameplay, request.getAsJsonObject("gameplay_evidence"));
+                return CompletableFuture.completedFuture(phase(request).equals("design") ? design.toString() : answer(request));
+            }, null, 2);
+            session.start(); done(session);
+            if (coversGameplay) {
+                assertEquals(SUCCESS, session.snapshot().status());
+                assertEquals(gameplay, json(Files.readString(session.snapshot().outputDirectory().resolve("docs/gameplay-evidence.json"))));
+            } else { assertFailed(session); assertNull(session.snapshot().outputDirectory()); }
+        }
+    }
+
+    @Test void invalidConcurrencyIsRejectedBeforeStarting() {
+        for (int limit : List.of(0, -1, 9))
+            assertThrows(IllegalArgumentException.class, () -> concurrentSession(input -> new CompletableFuture<>(), limit));
+    }
+
+    private PluginGenerationSession concurrentSession(Function<String, CompletableFuture<String>> wire, int limit) {
+        return new PluginGenerationSession(temporary, () -> new PluginGenerationSession.Input(EVIDENCE, "analysis", null), wire, null, limit);
+    }
+
+    private static JsonObject parallelPlan() {
+        JsonObject plan = plan(); JsonArray tasks = plan.getAsJsonArray("tasks"); tasks.remove(2);
+        tasks.add(task("task-3", "gameplay", "src/main/java/com/example/Timer.java", "task-1"));
+        tasks.add(task("task-4", "gameplay", "src/main/java/com/example/Results.java", "task-1"));
+        tasks.add(task("task-5", "integration", MAIN, "task-2", "task-3", "task-4"));
+        return plan;
     }
 
     private PluginGenerationSession session(Function<String, CompletableFuture<String>> wire) {

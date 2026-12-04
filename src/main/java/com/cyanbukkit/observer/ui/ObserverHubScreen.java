@@ -107,6 +107,7 @@ public final class ObserverHubScreen extends Screen {
     private ObserverConfig draft;
     private String temperatureText;
     private String timeoutText;
+    private String concurrencyText;
     private int settingsPage;
     private CompletableFuture<String> connectionTest;
     private ButtonWidget testButton;
@@ -649,7 +650,7 @@ public final class ObserverHubScreen extends Screen {
         addDrawableChild(ButtonWidget.builder(Text.literal("选择录制文件 + 对应 AI 报告"), b -> {
             choosingGenerationSource = true; reloadTraceFiles(); reloadGenerationReports(); clearAndInit();
         }).dimensions(cx, 34, cw, 20).build());
-        genStopButton = addDrawableChild(ButtonWidget.builder(Text.literal("停止后续生成"), b -> {
+        genStopButton = addDrawableChild(ButtonWidget.builder(Text.literal("停止全部子代理"), b -> {
             ObserverClient.cancelPluginGeneration(); genStatus = "已请求停止；已生成文件保留。";
         }).dimensions(cx + bw + 6, 60, bw, 20).build());
         addDrawableChild(ButtonWidget.builder(Text.literal("查看 AI 请求"), b -> { page = 2; clearAndInit(); })
@@ -747,7 +748,8 @@ public final class ObserverHubScreen extends Screen {
         if (snapshot == null || snapshot.tasks().isEmpty()) {
             rows.add(new GenRow("先选择单个录制及对应报告；支持历史文件，无需重新 AI 分析。", 0xFFE5E5E5));
             rows.add(new GenRow("生成前重新扫描该录制，向 AI 发送脱敏对照与报告；可能多次计费。", 0xFFFFCC77));
-            rows.add(new GenRow("完整流程拆解 → 整体框架 → 全部玩法 → 入口整合 → 逐项核对与限次修补。", 0xFF9FDBFF));
+            rows.add(new GenRow("玩法取证 → 完整流程与接口 → 子代理按依赖并发 → 统一整合 → 逐项核对。", 0xFF9FDBFF));
+            rows.add(new GenRow("子代理最大并发：" + ConfigManager.get().generationMaxConcurrency + "；在 API 配置中设置（1=串行）。", 0xFF9FDBFF));
             rows.add(new GenRow("原始录制/NBT不外发；未知服务端规则保留TODO。", 0xFFBBBBBB));
             rows.add(new GenRow("每次运行创建新目录，失败停止，不自动重试。", 0xFFBBBBBB));
         } else {
@@ -755,7 +757,7 @@ public final class ObserverHubScreen extends Screen {
                 int color = switch (task.status()) {
                     case "completed" -> 0xFFACEEAC;
                     case "running" -> 0xFF9FDBFF;
-                    case "failed", "cancelled" -> 0xFFFFAA88;
+                    case "failed", "cancelled", "blocked" -> 0xFFFFAA88;
                     default -> 0xFFBBBBBB;
                 };
                 String taskLabel = switch (task.status()) {
@@ -763,6 +765,7 @@ public final class ObserverHubScreen extends Screen {
                     case "running" -> "生成中";
                     case "failed" -> "失败";
                     case "cancelled" -> "已取消";
+                    case "blocked" -> "已阻塞";
                     default -> "待执行";
                 };
                 String stage = switch (task.stage()) {
@@ -796,6 +799,7 @@ public final class ObserverHubScreen extends Screen {
             draft = ConfigManager.get();
             temperatureText = Double.toString(draft.temperature);
             timeoutText = Integer.toString(draft.timeoutSeconds);
+            concurrencyText = Integer.toString(draft.generationMaxConcurrency);
             String warning = ConfigManager.loadWarning();
             if (status.isEmpty() && warning != null) status = warning;
         }
@@ -816,7 +820,9 @@ public final class ObserverHubScreen extends Screen {
             int tempW = Math.max(1, (fieldW - 6) / 2);
             field(fieldX, 138, tempW, "温度 0–2", temperatureText, 12, v -> temperatureText = v, false);
             toggle(fieldX + tempW + 6, 138, fieldW - tempW - 6, "流式响应", draft.stream, v -> draft.stream = v);
-            field(fieldX, 164, fieldW, "超时（秒）", timeoutText, 3, v -> timeoutText = v, false);
+            field(fieldX, 164, tempW, "超时（秒）", timeoutText, 3, v -> timeoutText = v, false);
+            field(fieldX + tempW + 6, 164, fieldW - tempW - 6, "子代理最大并发 1–8",
+                    concurrencyText, 1, v -> concurrencyText = v, false);
         } else {
             toggle(cx, 58, cw, "启用 AI 分析", draft.enabled, v -> draft.enabled = v);
             toggle(cx, 80, cw, "同意发送脱敏证据", draft.consent, v -> draft.consent = v);
@@ -855,8 +861,9 @@ public final class ObserverHubScreen extends Screen {
         try {
             value.temperature = Double.parseDouble(temperatureText.strip());
             value.timeoutSeconds = Integer.parseInt(timeoutText.strip());
+            value.generationMaxConcurrency = Integer.parseInt(concurrencyText.strip());
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("请填写有效温度和整数超时秒数。");
+            throw new IllegalArgumentException("请填写有效温度、整数超时秒数和 1–8 的子代理并发数。");
         }
         value.validate();
         ApiEndpoint.normalize(value.baseUrl, value.allowLocalhostHttp, value.allowHttp);
@@ -893,10 +900,13 @@ public final class ObserverHubScreen extends Screen {
     private void renderSettings(DrawContext ctx) {
         int cx = cx(), cw = cw();
         if (settingsPage == 0) {
-            String[] labels = {"API 地址", "模型", "API Key", "温度 0–2", "超时（秒）"};
+            String[] labels = {"API 地址", "模型", "API Key", "温度 0–2", "超时 / 并发"};
             for (int i = 0; i < labels.length; i++)
                 ctx.drawTextWithShadow(textRenderer, labels[i], cx, 66 + i * 26, 0xFFE0E0E0);
-            line(ctx, "流式超时=首段/空闲等待；Key留空用环境变量。", cx, 194, cw, 0xFFAAAAAA);
+            if (height >= 270) {
+                line(ctx, "超时：5–180秒；子代理并发：1–8（1=串行）。", cx, 190, cw, 0xFFAAAAAA);
+                line(ctx, "Key留空用环境变量；流式超时为首段/空闲等待。", cx, 202, cw, 0xFFAAAAAA);
+            }
         } else {
             line(ctx, "菜单文字可能含人名；授权后发送有限可读文本，可能留存/计费。", cx, 176, cw, 0xFFFFCC77);
             line(ctx, "HTTP 会明文传输 Key 和证据；保存 Key 也为明文，请勿分享。", cx, 188, cw, 0xFFFFCC77);

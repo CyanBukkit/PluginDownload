@@ -8,6 +8,18 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ConfigManagerTest {
     @TempDir Path directory;
+    @Test void generationConcurrencyIsCopiedPersistedAndValidated() throws Exception {
+        ConfigManager.initialize(directory);
+        assertEquals(3, ConfigManager.get().generationMaxConcurrency);
+        ObserverConfig config = ConfigManager.get(); config.generationMaxConcurrency = 6;
+        ConfigManager.save(config);
+        ConfigManager.initialize(directory.resolve("other")); ConfigManager.initialize(directory);
+        assertEquals(6, ConfigManager.get().generationMaxConcurrency);
+        for (int invalid : new int[]{-1, 0, 9}) {
+            config.generationMaxConcurrency = invalid;
+            assertThrows(IllegalArgumentException.class, config::validate);
+        }
+    }
     @Test void defaultsAreOffAndKeyIsMemoryOnlyUnlessExplicitlyOptedIn() throws Exception {
         ConfigManager.initialize(directory);
         assertFalse(ConfigManager.get().enabled);

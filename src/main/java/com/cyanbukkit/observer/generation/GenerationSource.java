@@ -94,7 +94,11 @@ public final class GenerationSource {
         reference.addProperty("comparison_evidence_sha256", sha256(fresh));
         reference.addProperty("scanned_lines", scan.overview().get("scanned_lines").getAsLong());
         reference.addProperty("policy", "Exactly one re-read recording. Evidence is a bounded sanitized projection, not the full raw JSONL. Do not mix other recordings; missing or omitted behavior remains TODO.");
-        return new PluginGenerationSession.Input(fresh, analysis, reference);
+        JsonObject gameplay = new TraceQueryTools(actualTrace, authorizedText).gameplayEvidence();
+        // Bind every additional scan to the same report; do not accept a changed recording.
+        if (!rawHash.equals(TraceParser.sha256(actualTrace)))
+            throw new IOException("玩法取证期间录制已改变；未调用 AI。");
+        return new PluginGenerationSession.Input(fresh, analysis, reference, gameplay);
     }
 
     private static JsonObject validateEvidence(String evidence, String expectedHash) throws IOException {

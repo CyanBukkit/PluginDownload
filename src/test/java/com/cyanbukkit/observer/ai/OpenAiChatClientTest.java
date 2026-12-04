@@ -23,6 +23,34 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OpenAiChatClientTest {
+    @Test void generationSubagentsCanUseIndependentHttpRequestsConcurrently() throws Exception {
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            server.stop(0);
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.setExecutor(executor);
+            config.baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
+            var entered = new java.util.concurrent.CountDownLatch(2);
+            server.createContext("/v1/chat/completions", exchange -> {
+                requests.incrementAndGet();
+                String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                entered.countDown();
+                try {
+                    if (!entered.await(5, TimeUnit.SECONDS)) { send(exchange, 500, "requests were serialized"); return; }
+                    String agent = request.contains("agent-a") ? "agent-a" : "agent-b";
+                    send(exchange, 200, "{\"choices\":[{\"message\":{\"content\":\"" + agent + "\"},\"finish_reason\":\"stop\"}]}");
+                } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            });
+            server.start();
+            var first = OpenAiChatClient.generatePlugin(config,
+                    "{\"phase\":\"task\",\"menu_text_authorized\":false,\"agent_id\":\"agent-a\"}");
+            var second = OpenAiChatClient.generatePlugin(config,
+                    "{\"phase\":\"task\",\"menu_text_authorized\":false,\"agent_id\":\"agent-b\"}");
+            assertEquals("agent-a", first.get(10, TimeUnit.SECONDS));
+            assertEquals("agent-b", second.get(10, TimeUnit.SECONDS));
+            assertEquals(2, requests.get());
+        }
+    }
+
     @Test void generationAcceptsDesignTaskPlanAndReviewWithTheSameBoundedProtocol() throws Exception {
         reply(200, "{\"choices\":[{\"message\":{\"content\":\"{}\"},\"finish_reason\":\"stop\"}]}");
         for (String phase : new String[]{"design", "plan", "task", "review"}) {
